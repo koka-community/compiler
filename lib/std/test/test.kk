@@ -16,13 +16,13 @@ import std/num/int64
 pub alias test-reporter<e> = (action: () -> <test-report|e> ()) -> e ()
 
 pub effect test-report
-  fun report-skipped<a>(test: test-identity): ()
-  fun report-start<a>(test: test-identity): ()
-  fun report-hint<a>(test: test-identity, hint: string): ()
+  fun report-skipped(test: test-identity): ()
+  fun report-start(test: test-identity): ()
+  fun report-hint(test: test-identity, hint: string): ()
   fun report-iteration(test: test-identity): ()
-  fun report-failure<a>(test: test-identity, expectation: expectation): ()
-  fun report-end<a>(test: test-identity, failures: int): ()
-  fun report-summary<a>(summary: suite-summary): ()
+  fun report-failure(test: test-identity, expectation: expectation): ()
+  fun report-end(test: test-identity, failures: int): ()
+  fun report-summary(summary: suite-summary): ()
 
 // The toplevel `test` effect for defining test groups and cases
 pub effect test<e>
