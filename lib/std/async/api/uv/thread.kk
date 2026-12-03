@@ -100,13 +100,12 @@ pub fun xchannel/xreceive( x : xchannel<a> ) : <async,ndet> a
 pub fun xchannel/try-xreceive( x : xchannel<a> ) : <async,ndet> maybe<a>
   x.chan.try-receive
 
-// Close the channel from the OWNER thread. The handle is unrefcounted (not Koka
-// memory), so it does not free on drop -- call this to close the uv_async handle
-// (letting a finite program's loop drain) once the channel is no longer needed.
-// Closing is safe against racing senders: any `xemit` after (or concurrent with)
-// the close is a safe no-op that drops the emitted value, and closing twice is a
-// no-op too. (The small C-side handle is kept alive for the process so late
-// senders never touch freed memory.) An app that runs for its whole lifetime
+// Close the channel from the OWNER thread. The open uv handle keeps the owner loop
+// alive, so call this (letting a finite program's loop drain) once the channel is
+// no longer needed. Closing is safe against racing senders: any `xemit` after (or
+// concurrent with) the close is a safe no-op that drops the emitted value, and
+// closing twice is a no-op too. The channel's memory is freed once the handle has
+// closed and the last sender is dropped. An app that runs for its whole lifetime
 // need not call it.
 pub fun xchannel/close( x : xchannel<a> ) : ioc ()
   xchan-close-prim(x.xc)
