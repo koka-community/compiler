@@ -280,3 +280,28 @@ start reading.
 | `type/pretty` | `tv-scheme` | `M.Map TypeVar (Prec -> Doc)` |
 | `type/type` | `flavour` | `instance Ord TypeVar` |
 | `type/unify` | `pars-not-named` | `subsumeSubst` |
+
+## Typed IR (`compiler/lidar`, upstream `lidar/src/Lidar`)
+
+| port module | port name | upstream name |
+| --- | --- | --- |
+| `lidar/syntax` | `compiler/common/name` | `Lidar.Name` (a copy of `Common.Name`; names that differ only in case compare equal here, which Koka never produces) |
+| `lidar/syntax` | `raw-type`, `sum-con`, `extern-def` | `Raw`, `Con`, `Extern` (Koka reserves `raw`, `con`, `extern`) |
+| `lidar/*` | `impossible(msg)` (`std/core/debug`) | `error msg` on a broken internal invariant: aborts with the message, and keeps the function total (`unsafe-total` must not hide `exn`) |
+| `lidar/env` | `qfail` effect, `run-q`, `try-q` | `Q a = Either String a`, `Right x <- q` |
+| `lidar/env` | `m-reader`, `m-state`, `qfail`; `run-m`, `eval-m` | `M r s` (`ReaderT r (StateT s (Either String))`), `runM`, `evalM`; `liftE` is not needed |
+| `lidar/env` | `fun-sig` error message | shows the kind of the signature, not its derived `Show` |
+| `lidar/build` | `kont` | `K` (a one-letter alias would be a type variable) |
+| `lidar/pretty` | `noinline` on the `pp` printers | no counterpart: Koka's multi-step specialization explodes on them |
+| `lidar/parse` | `ir-parse`, `ir-fail` effects; `alt`, `ptry`, `choice` | Parsec over `[Token]` with `PState` (same commit semantics: an alternative that consumed tokens fails the choice unless it is in `ptry`); error messages are not Parsec's |
+| `lidar/parse` | `read-hs-escape`, `read-hs-string` | `reads` on character and string literals (the inverse of `hs-show-char`/`hs-show-string`) |
+| `lidar/parse` | `tvar-p` accepts `v-<n>` | `tvarP = numbered "v"` rejects the negative variables that `dropValue` binds; fixed in `port-reference-typed` (local, not yet pushed); repro `typed-port-repros/18-parse-negative-tvar.kk` |
+| `lidar/annotate` | `ann-msg` effect; synthesis returns `(type, thunk)` | `Writer [String]`; `synthV` returns `(VType, An VVal)` whose annotation runs lazily |
+| `lidar/annotate` | `ann-ctx` | `Ctx` (a type named `ctx` prints into the interface as `(^ ctx : ctx)`, which the interface reader rejects) |
+| `lidar/passes/check-types` | collection traversals with a local `var` | `Const` traversals (`getConst (descendE ...)`) |
+| `lidar/passes/paths` | `rs-state` effect | `State RS` |
+| `lidar/passes/lazy` | `m-reader<lenv>`, `m-state<lstate>`, `qfail` | `M LEnv (NameSupply, Map Name (Map Int Int))`; a test that diverges (`fvV`) moves from the guard into the branch, as Koka guards are total |
+| `lidar/passes/simplify` | `inline-e` and `rests-e` under `m-reader<()>`, `m-state<name-supply>`, `qfail` | `State NameSupply` and `M () ()`; divergent guards (`fvE`, `hasRegion`, `used`) move into the branch with the same fallthrough |
+| `lidar/passes/yields` | `reboxed-e`/`-v`/`-a` are top-level | `boxedAs` and its local `replaceE`/`V`/`A` (Koka local functions cannot be mutually recursive); `unwrap`'s `val` parameter is `fval` (`val` is a keyword) |
+| `lidar/passes/liftlams` | `lift` effect (`define`, `fresh-direct`) | `State (Int,[Def],NameSupply)` threaded through `liftE`/`liftV`/`liftA` |
+| — | — | `Lidar.Force` (`NFData` instances for timing passes under laziness; Koka is strict) |

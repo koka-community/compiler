@@ -83,6 +83,18 @@ pub fun lookup(t : rbtree<k,v>, ^key : k, ^?cmp : (k,k) -> e order) : e maybe<v>
         Gt -> lookup(r, key)
         Eq -> Just(v)
 
+// The least key that is not less than `key`, with its value.
+pub fun lookup-ge(t : rbtree<k,v>, ^key : k, ^?cmp : (k,k) -> e order) : e maybe<(k,v)>
+  match t
+    Leaf -> Nothing
+    Node(_, l, kx, v, r) ->
+      match cmp(key, kx)
+        Gt -> lookup-ge(r, key)
+        Eq -> Just((kx, v))
+        Lt -> match lookup-ge(l, key)
+                Nothing -> Just((kx, v))
+                found -> found
+
 pub fun value/map(t : rbtree<k,v>, f : (v) -> e x) : e rbtree<k,x>
   match t
     Leaf -> Leaf
