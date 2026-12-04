@@ -1,0 +1,158 @@
+// Pass-by-pass comparison with the typed backend. With `KOKA_TYPED_STAGES` set, the typed
+// reference writes, next to each module's `.ir`, the program after elaboration and after each pass
+// (`<mod>.stageNN-<pass>.ir`) and the lazy constructors (`<mod>.lazies`). For each pass that is
+// ported, this parses the stage before it, runs the pass, and compares the printed result with the
+// stage after it. The final `.ir` files of the other modules in the build directory supply the
+// imported datatypes and signatures, as in `roundtrip`.
+//
+// Run: test_lidar_stages <build-dir> <module-base>...   (e.g. `sieve` for `<build-dir>/sieve.stage*.ir`)
+module test/lidar/stages
+
+import std/os/env
+import std/os/file
+import std/os/path
+import std/os/dir
+import std/data/map
+import std/data/set
+import std/data/sort
+import compiler/common/name
+import compiler/common/name-collections
+import compiler/lidar/syntax
+import compiler/lidar/parse
+import compiler/lidar/pretty
+import compiler/lidar/env
+import compiler/lidar/annotate
+import compiler/lidar/passes/paths
+import compiler/lidar/passes/lazy
+import compiler/lidar/passes/contify
+import compiler/lidar/passes/anf
+import compiler/lidar/passes/simplify
+import compiler/lidar/passes/yields
+import compiler/lidar/passes/liftlams
+
+struct imports
+  im-types: type-defs
+  im-sigs: sigs
+  im-externs: externs
+
+fun first-diff(xs: list<string>, ys: list<string>, n: int): div maybe<(int, string, string)>
+  match xs
+    Nil -> match ys
+      Nil -> Nothing
+      Cons(y, _) -> Just((n, "<end>", y))
+    Cons(x, xr) -> match ys
+      Nil -> Just((n, x, "<end>"))
+      Cons(y, yr) -> if x == y then first-diff(xr, yr, n + 1) else Just((n, x, y))
+
+// The lazy constructors, read through the IR parser: each line of `<mod>.lazies` becomes the
+// signature of a bodyless function, so that names and types are read as in a program.
+fun read-lazies(src: string): div either<string, lazies>
+  var decls : list<string> := []
+  var cons : list<(string,int,int,int)> := []
+  var locked : list<string> := []
+  var inds : list<(int,int)> := []
+  var cur : maybe<(string,int,int,list<string>)> := Nothing
+  fun flush()
+    match cur
+      Just((f, k, n, ts)) -> { cons := Cons((f, k, n, ts.length), cons); decls := Cons("fun " ++ f ++ "(" ++ ts.reverse.join(", ") ++ ") : I", decls) }
+      Nothing -> ()
+    cur := Nothing
+  src.lines.foreach fn(l)
+    match l.trim.split(" ")
+      ["cons", f, k, n] -> { flush(); cur := Just((f, k.parse-int.default(0), n.parse-int.default(0), [])) }
+      Cons("field", ws) -> match cur
+        Just((f, k, n, ts)) -> cur := Just((f, k, n, Cons(ws.join(" "), ts)))
+        Nothing -> ()
+      ["locked", f] -> { flush(); locked := Cons(f, locked); decls := Cons("fun " ++ f ++ "() : I", decls) }
+      ["indirect", t, i] -> { flush(); val j = inds.length; inds := Cons((j, i.parse-int.default(0)), inds); decls := Cons("fun lz/ind" ++ j.show ++ "(" ++ t ++ "*) : I", decls) }
+      _ -> ()
+  flush()
+  match parse-program(map/empty(), map/empty(), map/empty(), "module lz\n" ++ decls.reverse.join("\n"))
+    Left(msg) -> Left("lazies: " ++ msg)
+    Right(p) ->
+      fun sig-params(f: string): div list<vtype>
+        match p.sigs.list.find(fn((g, _)) g.show == f)
+          Just((_, SigFun(_, ps))) -> ps.map(snd)
+          _ -> []
+      fun sig-name(f: string): div name
+        match p.sigs.list.find(fn((g, _)) g.show == f)
+          Just((g, _)) -> g
+          Nothing -> f.new-name
+      val cmap = map/from-list(cons.map(fn((f, k, n, _)) (sig-name(f), (k, n, sig-params(f)))))
+      fun ind((j, i): (int, int)): div (name, int)
+        match sig-params("lz/ind" ++ j.show)
+          [VPtr(ACon(t))] -> (t, i)
+          _ -> ("?".new-name, i)
+      val imap = map/from-list(inds.map(ind))
+      Right(Lazies(cmap, set/from-list(locked.map(sig-name)), imap))
+
+// The top-level items of printed IR, each from its unindented first line.
+fun items(lines: list<string>): div list<list<string>>
+  match lines
+    Nil -> Nil
+    Cons(l, rest) ->
+      val body = rest.take-while(fn(r) r.starts-with(" ").is-just || r.is-empty)
+      Cons(Cons(l, body), items(rest.drop(body.length)))
+
+// whether an item defines one of the names `ns` (shown)
+fun defines(item: list<string>, ns: list<string>): bool
+  match item
+    Cons(hd, _) -> ns.any(fn(n) [" " ++ n ++ "(", " " ++ n ++ "<", " " ++ n ++ " :"].any(fn(k) hd.contains(k)))
+    Nil -> False
+
+// run the ported pass `name` on a program, if it is ported
+fun run-pass(name: string, lz: lazies, prog: program): div maybe<(program, list<string>)>
+  match name
+    "paths" -> Just((paths-program(prog), []))
+    "lazy" -> Just(lazy-program(lz, prog))
+    "contify" -> Just(contify-program(prog))
+    "anf" -> Just(anf-program(prog))
+    "simplify" -> Just(simplify-program(prog))
+    "yields" -> Just((yields-program(prog), []))
+    "liftlams" -> Just((liftlams-program(prog), []))
+    _ -> Nothing
+
+pub fun main()
+  match get-args()
+    Cons(dir, mods) ->
+      val d = dir.path
+      val finals = list-directory(d).filter(fn(p) p.extname == "ir" && !p.stemname.contains("."))
+      fun add(im: imports, p: std/os/path/path): <div,fsys,exn> imports
+        match parse-program(map/empty(), map/empty(), map/empty(), read-text-file(p).trim-right)
+          Right(prog) -> Imports(im.im-types.union(prog.types), im.im-sigs.union(prog.sigs), im.im-externs.union(prog.externs))
+          Left -> im
+      // a module's own final signatures include definitions that only later passes make
+      fun imports-of(m: string): <div,fsys,exn> imports
+        finals.filter(fn(p) p.stemname != m).foldl(Imports(map/empty(), map/empty(), map/empty()), add)
+      var ok := 0
+      var bad := 0
+      var skipped := 0
+      mods.foreach fn(m)
+        val im = imports-of(m)
+        val stages = list-directory(d).filter(fn(p) p.basename.starts-with(m ++ ".stage").is-just && p.extname == "ir").map(fn(p) p.string).sort
+        val lz = match read-lazies(read-text-file((d / (m ++ ".lazies"))))
+          Right(l) -> l
+          Left(msg) -> { println(m ++ ": " ++ msg); Lazies(map/empty(), set/empty(), map/empty()) }
+        fun step(prev: string, next: string)
+          val pass = next.path.stemname.split("-").drop(1).join("-")
+          val src = read-text-file(prev.path).trim-right
+          val expected = read-text-file(next.path).trim-right
+          match parse-program(im.im-types, im.im-sigs, im.im-externs, src)
+            Left(msg) -> println(prev ++ ": PARSE " ++ msg)
+            // printed IR omits the types that `annotate` infers
+            Right(prog) -> match run-pass(pass, lz, annotate-program(prog).fst)
+              Nothing -> ()
+              Just((out, errs)) ->
+                // a definition that the pass rejects is kept as it was; the printed IR lacks
+                // types that the reference had (an injection prints without its sum), so it is not compared
+                val failed = errs.map(fn(e) e.split(": ").head.default(e))
+                skipped := skipped + failed.length
+                errs.foreach(fn(e) println(m ++ " " ++ pass ++ ": SKIP " ++ e))
+                fun kept(t: string): div list<string>
+                  items(t.lines).filter(fn(it) !it.defines(failed)).concat
+                match first-diff(kept(expected), kept(out.ppr.trim-right), 1)
+                  Nothing -> { ok := ok + 1; println(m ++ " " ++ pass ++ ": same") }
+                  Just((n, a, b)) -> { bad := bad + 1; println(m ++ " " ++ pass ++ ":" ++ n.show ++ ": DIFF\n  ref : " ++ a ++ "\n  port: " ++ b) }
+        zip(stages, stages.drop(1)).foreach(fn((a, b)) step(a, b))
+      println("stages: " ++ ok.show ++ " same, " ++ bad.show ++ " different, " ++ skipped.show ++ " definitions skipped")
+    Nil -> println("usage: test_lidar_stages <build-dir> <module-base>...")

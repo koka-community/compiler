@@ -33,6 +33,13 @@ pub fun contains(s: set<k>, ^k: k, ^?cmp: (k,k) -> e order): e bool
   val Set(tree) = s
   rbtree/contains(tree, k)
 
+// The least element that is not less than `k`.
+pub fun lookup-ge(s: set<k>, ^k: k, ^?cmp: (k,k) -> e order): e maybe<k>
+  val Set(tree) = s
+  match rbtree/lookup-ge(tree, k)
+    Just((x, _)) -> Just(x)
+    Nothing -> Nothing
+
 pub fun empty(): set<k>
   Set(empty())
 
