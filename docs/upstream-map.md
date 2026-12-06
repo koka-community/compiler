@@ -304,4 +304,19 @@ start reading.
 | `lidar/passes/simplify` | `inline-e` and `rests-e` under `m-reader<()>`, `m-state<name-supply>`, `qfail` | `State NameSupply` and `M () ()`; divergent guards (`fvE`, `hasRegion`, `used`) move into the branch with the same fallthrough |
 | `lidar/passes/yields` | `reboxed-e`/`-v`/`-a` are top-level | `boxedAs` and its local `replaceE`/`V`/`A` (Koka local functions cannot be mutually recursive); `unwrap`'s `val` parameter is `fval` (`val` is a keyword) |
 | `lidar/passes/liftlams` | `lift` effect (`define`, `fresh-direct`) | `State (Int,[Def],NameSupply)` threaded through `liftE`/`liftV`/`liftA` |
+| `lidar/passes/check-linear` | `usage` struct; `lin` effect alias; ordered queries from `std/data/map` (`lookup-lt`, `lookup-le`, `after-while`) | `Use` (`use` is a keyword); `M LinearEnv Children`; `Data.Map`'s `lookupLT`/`lookupLE`/`takeWhileAntitone`. Validated against Lidar's own `checkLinear` on the same printed stages (`typed-port-repros/work/lincheck`): identical verdicts on 420 files |
+| `lidar/passes/perceus` | `body` type with a `Read` continuation; `use-val`/`use-a` thread `(kont, index)` with local `var`s | `Body`; `StateT (K,Int)` over `M () NameSupply`. Validated against Lidar's own `perceusProgram` on the same printed stage (`typed-port-repros/work/runpass`), since printed externs lose their parameter modes and the in-memory stage dump is not comparable |
+| `lidar/passes/tailrec` | forms no worker whose packed sum has no valid C layout (`check-layout`) | upstream `tailRecProgram` forms every worker; the reference carries the same stopgap as a typed-ref local patch. `def-args`/`def-res`/`def-res-mode` stand in for upstream's partial `DefFun` selectors |
+| `lidar/passes/uniquejoins` | `State NameSupply` is an `m-state` handler; `Const` folds are `var` accumulators | `uniqueJoinsProgram` |
+| `lidar/passes/dropspec` | `M (Env,Gamma) NameSupply` is the `ds` effect row; `mapM` over `Maybe` is a local `sequence` | `dropSpecProgram` |
+| `lidar/passes/reuse` | `M REnv RS` is the `ru` effect row over `renv`/`rstate` structs; the drop-specialization `Join` guard is `spec-join` | `reuseProgram` |
+| `lidar/passes/closed` | renames the binders of each closure body in a global apart (`apart-lams`); globals are shared by structural equality of body and type | upstream `Closed.global` keys on `show body ++ show t` and has no `apartLams` (a typed-ref local patch). Validated with every name extractable, as the real set comes from Core |
+| `lidar/passes/match` | the lazy self-referential `levels`/`reads` lists of `schedule` are computed in order by a fold | `matchProgram` |
+| `lidar/passes/sinkjoins` | | `sinkJoinsProgram` |
+| `lidar/passes/joinargs` | `S.lookupGT`/`M.lookupGT` within a prefix are `after-while(y, within y)` | `joinArgsProgram` |
+| `lidar/passes/fillcredits` | | `fillCreditsProgram` |
+| `lidar/passes/expandreuse` | `StateT` accumulation in `hoist` is a `hoisting` effect | `expandReuseProgram` |
+| `lidar/passes/inline` | | `inlineProgram` |
+| `lidar/passes/peephole` | | `peepholeProgram` |
+| `lidar/passes/coalesce-rc` | | `coalesceRCProgram`. The stage corpus never repeats a dup in one block, so it is validated on a mutant `std_core_list` stage with doubled dups |
 | — | — | `Lidar.Force` (`NFData` instances for timing passes under laziness; Koka is strict) |

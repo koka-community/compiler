@@ -58,6 +58,26 @@ pub fun lookup(s: map<k,v>, ^k: k, ^?cmp: (k,k) -> e order): e maybe<v>
   val Map(tree) = s
   rbtree/lookup(tree, k)
 
+// The least key that is not less than `k`, with its value.
+pub fun lookup-ge(s: map<k,v>, ^k: k, ^?cmp: (k,k) -> e order): e maybe<(k,v)>
+  val Map(tree) = s
+  rbtree/lookup-ge(tree, k)
+
+// The greatest key that is less than `k`, with its value.
+pub fun lookup-lt(s: map<k,v>, ^k: k, ^?cmp: (k,k) -> e order): e maybe<(k,v)>
+  val Map(tree) = s
+  rbtree/lookup-lt(tree, k)
+
+// The greatest key that is not greater than `k`, with its value.
+pub fun lookup-le(s: map<k,v>, ^k: k, ^?cmp: (k,k) -> e order): e maybe<(k,v)>
+  val Map(tree) = s
+  rbtree/lookup-le(tree, k)
+
+// The entries with keys greater than `k`, in order, up to the first whose key fails `pred`.
+pub fun after-while(s: map<k,v>, ^k: k, pred: (k) -> e bool, ^?cmp: (k,k) -> e order): e list<(k,v)>
+  val Map(tree) = s
+  rbtree/after-while(tree, k, pred)
+
 pub fun show(s: map<k,v>, ?k/show: k -> e string, ?v/show: v -> e string): e string
   val Map(tree) = s
   tree.list.show

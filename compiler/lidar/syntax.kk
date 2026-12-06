@@ -1244,6 +1244,13 @@ pub fun fip/show(fip: fip): string
     Fbip(n, t) -> [show-tail(t), "fbip" ++ show-n(n)].filter(fn(s) !s.is-empty).join(" ")
     NoFip(t) -> show-tail(t)
 
+pub fun fip/(==)(f1: fip, f2: fip): bool
+  match (f1, f2)
+    (Fip(a1), Fip(a2)) -> cmp(a1, a2) == Eq
+    (Fbip(a1, t1), Fbip(a2, t2)) -> cmp(a1, a2) == Eq && t1 == t2
+    (NoFip(t1), NoFip(t2)) -> t1 == t2
+    _ -> False
+
 pub fun fip/alloc(fip: fip): fip-alloc
   match fip
     Fip(n) -> n
