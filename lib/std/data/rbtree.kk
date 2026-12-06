@@ -95,6 +95,46 @@ pub fun lookup-ge(t : rbtree<k,v>, ^key : k, ^?cmp : (k,k) -> e order) : e maybe
                 Nothing -> Just((kx, v))
                 found -> found
 
+// The greatest key that is less than `key`, with its value.
+pub fun lookup-lt(t : rbtree<k,v>, ^key : k, ^?cmp : (k,k) -> e order) : e maybe<(k,v)>
+  match t
+    Leaf -> Nothing
+    Node(_, l, kx, v, r) ->
+      match cmp(key, kx)
+        Gt -> match lookup-lt(r, key)
+                Nothing -> Just((kx, v))
+                found -> found
+        _ -> lookup-lt(l, key)
+
+// The greatest key that is not greater than `key`, with its value.
+pub fun lookup-le(t : rbtree<k,v>, ^key : k, ^?cmp : (k,k) -> e order) : e maybe<(k,v)>
+  match t
+    Leaf -> Nothing
+    Node(_, l, kx, v, r) ->
+      match cmp(key, kx)
+        Gt -> match lookup-le(r, key)
+                Nothing -> Just((kx, v))
+                found -> found
+        Eq -> Just((kx, v))
+        Lt -> lookup-le(l, key)
+
+// The entries with keys greater than `key`, in order, up to the first whose key fails `pred`.
+// It visits only the subtrees that can hold them, so it costs O(log n) plus the entries returned.
+pub fun after-while(t : rbtree<k,v>, ^key : k, pred : (k) -> e bool, ^?cmp : (k,k) -> e order) : e list<(k,v)>
+  // the entries in reverse, and whether the scan continues past this subtree
+  fun go(u, acc)
+    match u
+      Leaf -> (acc, True)
+      Node(_, l, kx, v, r) ->
+        match cmp(key, kx)
+          Lt ->
+            val (acc', more) = go(l, acc)
+            if !more then (acc', False)
+            elif pred(kx) then go(r, Cons((kx, v), acc'))
+            else (acc', False)
+          _ -> go(r, acc)
+  go(t, Nil).fst.reverse
+
 pub fun value/map(t : rbtree<k,v>, f : (v) -> e x) : e rbtree<k,x>
   match t
     Leaf -> Leaf

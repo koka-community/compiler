@@ -29,6 +29,21 @@ import compiler/lidar/passes/anf
 import compiler/lidar/passes/simplify
 import compiler/lidar/passes/yields
 import compiler/lidar/passes/liftlams
+import compiler/lidar/passes/check-linear
+import compiler/lidar/passes/perceus
+import compiler/lidar/passes/tailrec
+import compiler/lidar/passes/uniquejoins
+import compiler/lidar/passes/dropspec
+import compiler/lidar/passes/reuse
+import compiler/lidar/passes/closed
+import compiler/lidar/passes/match
+import compiler/lidar/passes/sinkjoins
+import compiler/lidar/passes/joinargs
+import compiler/lidar/passes/fillcredits
+import compiler/lidar/passes/expandreuse
+import compiler/lidar/passes/inline
+import compiler/lidar/passes/peephole
+import compiler/lidar/passes/coalesce-rc
 
 struct imports
   im-types: type-defs
@@ -110,6 +125,22 @@ fun run-pass(name: string, lz: lazies, prog: program): div maybe<(program, list<
     "simplify" -> Just(simplify-program(prog))
     "yields" -> Just((yields-program(prog), []))
     "liftlams" -> Just((liftlams-program(prog), []))
+    "perceus" -> Just(perceus-program(prog))
+    "tailrec" -> Just((tailrec-program(prog), []))
+    "uniquejoins" -> Just((uniquejoins-program(prog), []))
+    "dropspec" -> Just(dropspec-program(prog))
+    "reuse" -> Just(reuse-program(prog))
+    // the extractable functions come from Core, which printed stages lack: every name is
+    // extractable here, as in `runpass`
+    "closed" -> Just(closed-program(fn(_) False, fn(_) True, prog))
+    "match" -> Just(match-program(prog))
+    "sinkjoins" -> Just((sinkjoins-program(prog), []))
+    "joinargs" -> Just((joinargs-program(prog), []))
+    "fillcredits" -> Just((fillcredits-program(prog), []))
+    "expandreuse" -> Just((expandreuse-program(prog), []))
+    "inline" -> Just(inline-program(prog))
+    "peephole" -> Just(peephole-program(prog))
+    "coalesce-rc" -> Just((coalesce-rc-program(prog), []))
     _ -> Nothing
 
 pub fun main()
@@ -127,6 +158,8 @@ pub fun main()
       var ok := 0
       var bad := 0
       var skipped := 0
+      var linear := 0
+      var linear-bad := 0
       mods.foreach fn(m)
         val im = imports-of(m)
         val stages = list-directory(d).filter(fn(p) p.basename.starts-with(m ++ ".stage").is-just && p.extname == "ir").map(fn(p) p.string).sort
@@ -136,7 +169,18 @@ pub fun main()
         fun step(prev: string, next: string)
           val pass = next.path.stemname.split("-").drop(1).join("-")
           val src = read-text-file(prev.path).trim-right
-          val expected = read-text-file(next.path).trim-right
+          // From `perceus` on, the stage dump is not the reference's output on printed input: printed
+          // externs lose their parameter modes. With `LIDAR_REF_DIR`, a pass's expected output is the
+          // reference pass run on the same printed stage (`<stage>.<pass>.ir`, from `runpass`), if present.
+          val alt = match get-env-value("LIDAR_REF_DIR")
+            Just(rd) -> Just(rd.path / (prev.path.stemname ++ "." ++ pass ++ ".ir"))
+            Nothing -> Nothing
+          val use-alt = match alt
+            Just(ap) -> is-file(ap)
+            Nothing -> False
+          val expected = match alt
+            Just(ap) | use-alt -> read-text-file(ap).trim-right
+            _ -> read-text-file(next.path).trim-right
           match parse-program(im.im-types, im.im-sigs, im.im-externs, src)
             Left(msg) -> println(prev ++ ": PARSE " ++ msg)
             // printed IR omits the types that `annotate` infers
@@ -154,5 +198,20 @@ pub fun main()
                   Nothing -> { ok := ok + 1; println(m ++ " " ++ pass ++ ": same") }
                   Just((n, a, b)) -> { bad := bad + 1; println(m ++ " " ++ pass ++ ":" ++ n.show ++ ": DIFF\n  ref : " ++ a ++ "\n  port: " ++ b) }
         zip(stages, stages.drop(1)).foreach(fn((a, b)) step(a, b))
+        // the reference requires `check-linear` of the result of every pass from `perceus` on
+        stages.foreach fn(st)
+          val n = st.path.stemname.split(".stage").last.default("").split("-").head.default("").parse-int.default(0)
+          if n >= 8 then
+            match parse-program(im.im-types, im.im-sigs, im.im-externs, read-text-file(st.path).trim-right)
+              Left(msg) -> println(st ++ ": PARSE " ++ msg)
+              Right(prog) ->
+                val pass = st.path.stemname.split("-").drop(1).join("-")
+                val errs = check-linear(annotate-program(prog).fst)
+                linear := linear + 1
+                if errs.is-nil then println(m ++ " linear after " ++ pass ++ ": ok")
+                else
+                  linear-bad := linear-bad + 1
+                  errs.foreach(fn(e) println(m ++ " linear after " ++ pass ++ ": ERROR " ++ e))
       println("stages: " ++ ok.show ++ " same, " ++ bad.show ++ " different, " ++ skipped.show ++ " definitions skipped")
+      println("linear: " ++ (linear - linear-bad).show ++ " of " ++ linear.show ++ " stages accepted")
     Nil -> println("usage: test_lidar_stages <build-dir> <module-base>...")

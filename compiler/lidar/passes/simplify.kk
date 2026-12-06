@@ -13,9 +13,9 @@
   Roots are unique throughout a definition. Substitution renames descendant paths
   and descriptions too, and reuses destructured children already in scope.
 
-  Before that, join points with at most one jump are inlined: the jump becomes a binding
-  of the parameters to the arguments (aliases that copy propagation then removes), and
-  instantiates the type parameters. First, a jump whose arguments select an alternative of
+  Before that, join points with at most one jump, or whose body only returns a value without
+  lambdas, are inlined: each jump becomes a binding of the parameters to the arguments
+  (aliases that copy propagation then removes), and instantiates the type parameters. First, a jump whose arguments select an alternative of
   a destructuring at the start of the join body (under dereferences and unrolls) is replaced
   by a copy of that alternative, if it does not use its binder, with the same bindings. With
   the commuting conversions of `anf`, this is case-of-case: in
@@ -40,6 +40,8 @@
   dummy may pass with the flag clear (the result of a final yield's continuation, or of a
   closure at a type variable), and only a used value needs the test. Inlining leaves such cases, mostly on constructors without
   fields. The bindings of values, pointers, rolls and globals that are then unused are removed.
+  A let that only returns its binder is its bound expression, `let x = e in ret x` ~> `e`, so
+  that a call there is in tail position (for `tailrec`): Lean's IR binds every call.
 */
 module compiler/lidar/passes/simplify
 
@@ -79,16 +81,27 @@ fun inline-e(expr: vexpr): sp vexpr
       fun bind-args(body: vexpr, ts: list<atype>, vs: list<vval>): div vexpr
         val sub = map/from-list(zip(tvs, ts))
         zip(ps, vs).foldr(subst-types-e(sub, body), fn(((x, _, t), v), e) Let(x, vtype/subst(sub, t), Ret(v), e))
+      fun clone(e: vexpr): sp vexpr
+        clone-e(fn() root(state(fn(ns) fresh-name-from("known", ns))), e)
       fun known(ts: list<atype>, vs: list<vval>): sp vexpr
         match selected(map/from-list(zip(ps.map(fn((x, _, _)) x), vs)), e1')
-          Just(alt) -> clone-e(fn() root(state(fn(ns) fresh-name-from("known", ns))), bind-args(alt, ts, vs))
-          Nothing -> Jump(j, ts, vs)
+          Just(alt) -> clone(bind-args(alt, ts, vs))
+          Nothing -> if returns(e1') then clone(bind-args(e1', ts, vs)) else Jump(j, ts, vs)
       val e2' = subst-jump(j, known, inline-e(e2))
       match jump-args(j, e2').length
         0 -> e2'
         1 -> subst-jump(j, fn(ts, vs) bind-args(e1', ts, vs), e2')
         _ -> Join(j, tvs, ps, e1', e2')
     _ -> descend-all(fn(_, e) inline-e(e), expr)
+
+// whether a join body only returns a value, which costs no more than a jump when inlined
+fun returns(expr: vexpr): div bool
+  match expr
+    Ret(v) ->
+      var lams := 0
+      lams-v(fn(_, _, e) { lams := lams + 1; e }, v)
+      lams == 0
+    _ -> False
 
 // The alternative of a destructuring (under dereferences and unrolls) that the known values
 // select, if it does not use its binder.
@@ -214,7 +227,9 @@ fun known-e(known: map<path,vval>, expr: vexpr): div (vexpr, set<path>)
         Ret(v) -> shadow([x], known).set(x, v)
         _ -> shadow([x], known)
       val r2 = known-e(known', e2)
-      if e1'.is-ret && !used-in(x, r2.snd) then r2 else rebuilt([fv1, r2.snd], Let(x, t, e1', r2.fst))
+      if e1'.is-ret && !used-in(x, r2.snd) then r2
+      elif r2.fst == Ret(Var(x)) then (e1', fv1)
+      else rebuilt([fv1, r2.snd], Let(x, t, e1', r2.fst))
     Deref(v, x, e) -> keep-if-used(x, fn(b) Deref(v, x, b), [], known-e(shadow([x], known), e))
     LetCast(v, b, x, e) -> keep-if-used(x, fn(c) LetCast(v, b, x, c), [], known-e(shadow([x], known), e))
     LetGlob(x, g, ts, e) -> keep-if-used(x, fn(b) LetGlob(x, g, ts, b), [], known-e(shadow([x], known), e))

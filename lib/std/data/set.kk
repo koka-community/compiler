@@ -40,6 +40,11 @@ pub fun lookup-ge(s: set<k>, ^k: k, ^?cmp: (k,k) -> e order): e maybe<k>
     Just((x, _)) -> Just(x)
     Nothing -> Nothing
 
+// The elements greater than `k`, in order, up to the first that fails `pred`.
+pub fun after-while(s: set<k>, ^k: k, pred: (k) -> e bool, ^?cmp: (k,k) -> e order): e list<k>
+  val Set(tree) = s
+  rbtree/after-while(tree, k, pred).map(fst)
+
 pub fun empty(): set<k>
   Set(empty())
 
