@@ -552,7 +552,7 @@ pub val tailcall = "goto kk__tailcall;".text
 fun object(xs: list<(doc, doc)>): doc
   "{".text |+| hcat(xs.map(fn((d1, d2)) d1 |.| colon |+| d2).punctuate(comma |.| space)) |+| "}".text
 
-fun tab(d: doc)
+pub fun tab(d: doc)
   indent(d, 2)
 
 pub val typeComment = comment
