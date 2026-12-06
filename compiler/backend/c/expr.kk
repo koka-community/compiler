@@ -378,8 +378,12 @@ fun gen-match(res0: c-result, exprDocs: list<doc>, branches: list<branch>)
   val docsInit = branches.init.map(gen-branch(r, r, exprDocs, True, _))
   val docLast0 = gen-branch(r, res0, exprDocs, False, branches.last.unjust)
   val docLast = if isSingleTestBranch && !r.is-jump-result then "else".text |+| block(docLast0) else docLast0
-  val doc = vcat(docsInit ++ [docLast] ++ genLabel)
-  doc
+  val stats = docsInit ++ [docLast] ++ genLabel
+  // `block` takes a doc that starts with a brace to be one block, so statements whose
+  // first is a block (a branch without a test of its own) are scoped as one
+  match stats
+    Cons(stat, Cons) | stat.doc-starts-with("{") -> "{".text |--| tab(stats.vcat) |--| "}".text
+    _ -> stats.vcat
  
 // The last guard uses `rLast`; the other guards use `r`, which must jump past the
 // remaining guards (all guards of a branch are generated after each other).
