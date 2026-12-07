@@ -319,4 +319,6 @@ start reading.
 | `lidar/passes/inline` | | `inlineProgram` |
 | `lidar/passes/peephole` | | `peepholeProgram` |
 | `lidar/passes/coalesce-rc` | | `coalesceRCProgram`. The stage corpus never repeats a dup in one block, so it is validated on a mutant `std_core_list` stage with doubled dups |
+| `lidar/passes/check-fip` | `fp` effect row over `fenv`/`fs` structs; the memo of join-point runs is keyed by a string of the instance and the argument fullness (`run-key`) | `checkFip`; `F` is `M FEnv FS`, `fsRuns` a `Map (Int,[Bool])` |
+| `lidar` (`compiler/lidar.kk`) | the `step` effect runs each pass and check (`lower-program` runs them, `lower-program-timed` times them with `ticks`); no forcing step | `Lidar`: `runPipeline` takes a monadic `tick` and forces each result with `rnf` |
 | — | — | `Lidar.Force` (`NFData` instances for timing passes under laziness; Koka is strict) |
