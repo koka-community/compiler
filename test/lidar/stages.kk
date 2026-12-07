@@ -44,6 +44,8 @@ import compiler/lidar/passes/expandreuse
 import compiler/lidar/passes/inline
 import compiler/lidar/passes/peephole
 import compiler/lidar/passes/coalesce-rc
+import compiler/lidar/passes/check-fip
+import compiler/lidar
 
 struct imports
   im-types: type-defs
@@ -160,6 +162,10 @@ pub fun main()
       var skipped := 0
       var linear := 0
       var linear-bad := 0
+      var fip-ok := 0
+      var fip-bad := 0
+      var pipe-ok := 0
+      var pipe-bad := 0
       mods.foreach fn(m)
         val im = imports-of(m)
         val stages = list-directory(d).filter(fn(p) p.basename.starts-with(m ++ ".stage").is-just && p.extname == "ir").map(fn(p) p.string).sort
@@ -198,6 +204,25 @@ pub fun main()
                   Nothing -> { ok := ok + 1; println(m ++ " " ++ pass ++ ": same") }
                   Just((n, a, b)) -> { bad := bad + 1; println(m ++ " " ++ pass ++ ":" ++ n.show ++ ": DIFF\n  ref : " ++ a ++ "\n  port: " ++ b) }
         zip(stages, stages.drop(1)).foreach(fn((a, b)) step(a, b))
+        // The pipeline from the elaborated program: its passes are those of the dump, in order, and
+        // its programs are the dump's up to `liftlams` (from `perceus` on, printed externs lack modes).
+        match stages
+          Cons(elab, later) -> match parse-program(im.im-types, im.im-sigs, im.im-externs, read-text-file(elab.path).trim-right)
+            Left(msg) -> println(elab ++ ": PARSE " ++ msg)
+            Right(prog) ->
+              val opts = Options(True, True, lz, False, fn(_) False, fn(_) True)
+              val got = lower-program-stages(opts, annotate-program(prog).fst)
+              val names = later.map(fn(st) st.path.stemname.split("-").drop(1).join("-"))
+              if got.map(fst) != names.take(got.length) || got.length > names.length then
+                pipe-bad := pipe-bad + 1
+                println(m ++ " pipeline passes: DIFF\n  ref : " ++ names.join(",") ++ "\n  port: " ++ got.map(fst).join(","))
+              else
+                zip(got, later).take(7).foreach fn(((pass, out), st))
+                  match first-diff(read-text-file(st.path).trim-right.lines, out.ppr.trim-right.lines, 1)
+                    Nothing -> pipe-ok := pipe-ok + 1
+                    Just((k, a, b)) -> { pipe-bad := pipe-bad + 1; println(m ++ " pipeline " ++ pass ++ ":" ++ k.show ++ ": DIFF\n  ref : " ++ a ++ "\n  port: " ++ b) }
+                if got.length != names.length then println(m ++ " pipeline stopped after " ++ got.map(fst).last.default("?") ++ " of " ++ names.length.show ++ " passes")
+          Nil -> ()
         // the reference requires `check-linear` of the result of every pass from `perceus` on
         stages.foreach fn(st)
           val n = st.path.stemname.split(".stage").last.default("").split("-").head.default("").parse-int.default(0)
@@ -206,6 +231,22 @@ pub fun main()
               Left(msg) -> println(st ++ ": PARSE " ++ msg)
               Right(prog) ->
                 val pass = st.path.stemname.split("-").drop(1).join("-")
+                // the FIP check advises on the result of every pass from `reuse` on; the reference's
+                // messages on the same printed stage are `<stage>.fip.ir` (from `runpass ... fip`)
+                val fip-ref = match get-env-value("LIDAR_REF_DIR")
+                  Just(rd) -> Just(rd.path / (st.path.stemname ++ ".fip.ir"))
+                  Nothing -> Nothing
+                val fip-ref' = match fip-ref
+                  Just(fp) -> if n >= 12 && is-file(fp) then Just(fp) else Nothing
+                  Nothing -> Nothing
+                match fip-ref'
+                  Just(fp) ->
+                    val expected = read-text-file(fp).lines.filter(fn(l) !l.is-empty)
+                    val got = check-fip(annotate-program(prog).fst)
+                    match first-diff(expected, got, 1)
+                      Nothing -> fip-ok := fip-ok + 1
+                      Just((k, a, b)) -> { fip-bad := fip-bad + 1; println(m ++ " fip after " ++ pass ++ ":" ++ k.show ++ ": DIFF\n  ref : " ++ a ++ "\n  port: " ++ b) }
+                  _ -> ()
                 val errs = check-linear(annotate-program(prog).fst)
                 linear := linear + 1
                 if errs.is-nil then println(m ++ " linear after " ++ pass ++ ": ok")
@@ -214,4 +255,6 @@ pub fun main()
                   errs.foreach(fn(e) println(m ++ " linear after " ++ pass ++ ": ERROR " ++ e))
       println("stages: " ++ ok.show ++ " same, " ++ bad.show ++ " different, " ++ skipped.show ++ " definitions skipped")
       println("linear: " ++ (linear - linear-bad).show ++ " of " ++ linear.show ++ " stages accepted")
+      println("fip: " ++ fip-ok.show ++ " same, " ++ fip-bad.show ++ " different")
+      println("pipeline: " ++ pipe-ok.show ++ " same, " ++ pipe-bad.show ++ " different")
     Nil -> println("usage: test_lidar_stages <build-dir> <module-base>...")
