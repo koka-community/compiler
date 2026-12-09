@@ -30,6 +30,7 @@ import compiler/platform/config
 import compiler/compile/options
 import compiler/compile/build
 import compiler/compile/build-context
+import compiler/compile/module
 import compiler/syntax/range-map
 import compiler/syntax/lexer
 import compiler/type/assumption
@@ -176,9 +177,9 @@ fun call-tool(st: mcp-state, tool: string, args: json): _ maybe<(mcp-state, stri
     else Just(f(file.path))
   match tool
     "check" -> need-file(fn(p) st.check-tool(p))
-    "type_at" -> need-file(fn(p) st.with-checked(p, fn(c) c.type-at(args.position(file))))
-    "definition" -> need-file(fn(p) st.with-checked(p, fn(c) c.definition-at(args.position(file), st.sess)))
-    "symbols" -> need-file(fn(p) st.with-checked(p, symbols))
+    "type_at" -> need-file(fn(p) st.with-checked(p, fn(c, sess) c.type-at(args.position(file), sess)))
+    "definition" -> need-file(fn(p) st.with-checked(p, fn(c, sess) c.definition-at(args.position(file), sess)))
+    "symbols" -> need-file(fn(p) st.with-checked(p, fn(c, sess) c.symbols(sess)))
     "eval" -> need-file fn(p)
       match args.field("expr").as-string
         Nothing -> (st, "missing argument: expr", True)
@@ -199,8 +200,19 @@ fun check-tool(st: mcp-state, p: path): _ (mcp-state, string, bool)
   val (st2, msgs, _) = st.check(p)
   (st2, msgs.report(p), msgs.any(fn(e) e.severity == SevError))
 
-fun type-at(c: checked, at: pos): _ (string, bool)
+// The pretty-printing environments, with names printed relative to the checked module (as `--showtypesigs` prints them).
+// Imported names print through the modules' import aliases, from the modules the session holds.
+fun with-module-pretty(c: checked, sess: session, action)
+  val imports = import-map-from-modules(Cons(c.modname, sess.mods.keys))
   with with-pretty-env
+  with handler
+    val ranked = rankedDefault
+    val moduleContext = c.modname
+    val importsMap = imports
+  action()
+
+fun type-at(c: checked, at: pos, sess: session): _ (string, bool)
+  with c.with-module-pretty(sess)
   match c.rmap.find-at(at, lexer(c.file.string, 1, c.text))
     Nothing -> ("nothing at " ++ at.show-position, True)
     Just((r, ri)) ->
@@ -209,15 +221,15 @@ fun type-at(c: checked, at: pos): _ (string, bool)
       else (code ++ (if doc.is-empty then "" else "\n\n" ++ doc) ++ "\n(" ++ r.show-range ++ ")", False)
 
 fun definition-at(c: checked, at: pos, sess: session): _ (string, bool)
-  with with-pretty-env
+  with c.with-module-pretty(sess)
   match c.rmap.find-at(at, lexer(c.file.string, 1, c.text))
     Nothing -> ("nothing at " ++ at.show-position, True)
     Just((_, ri)) -> match ri.def-ranges(c.gam, sess)
       Nil -> ("no definition site for the name at " ++ at.show-position, True)
       rs -> (rs.map(fn(r) r.start.show-position).join("\n"), False)
 
-fun symbols(c: checked): _ (string, bool)
-  with with-pretty-env
+fun symbols(c: checked, sess: session): _ (string, bool)
+  with c.with-module-pretty(sess)
   // a gamma is keyed by the unqualified name, so the module's own entries are found by their qualified names
   val own = c.gam.assumption/list.filter(fn((qname, _)) qname.qualifier == c.modname && !qname.is-hidden-name)
   (gamma/new(own).pp-gamma.show, False)
@@ -237,14 +249,14 @@ fun show-range(r: range): string
 
 // Answer from the file's last check, re-checking first if it is stale.
 // A check is stale once the file, or any source module the session holds, has changed since: the analysis of a file depends on its imports' types.
-fun with-checked(st: mcp-state, p: path, f: (checked) -> _ (string, bool)): _ (mcp-state, string, bool)
+fun with-checked(st: mcp-state, p: path, f: (checked, session) -> _ (string, bool)): _ (mcp-state, string, bool)
   val newest = st.sess.deps.list.foldl(file/file-mtime(p)) fn(acc, (_, (src, _, _, _))) max(acc, file/file-mtime(src))
   val (st2, msgs, mbc) = match st.files.find(fn(c) c.file.string == p.string)
     Just(c) | c.at >= newest -> (st, [], Just(c))
     _ -> st.check(p)
   match mbc
     Just(c) ->
-      val (text, is-error) = f(c)
+      val (text, is-error) = f(c, st2.sess)
       (st2, text, is-error)
     Nothing -> (st2, "the file does not type-check:\n" ++ msgs.report(p), True)
 
