@@ -121,7 +121,7 @@ async function main() {
     fs.writeFileSync(path.join(out, p), content);
   }
   // the `@main` wrapper, as the playground's module runner uses
-  const entry = [...generated.keys()].find(p => p.endsWith('/' + moduleName + '__main.mjs'));
+  const entry = [...generated.keys()].find(p => p.endsWith('/' + moduleName + '_at_main.mjs'));
   if (!entry) {
     console.error('FAIL: no ' + moduleName + '__main.mjs among ' + generated.size + ' generated files');
     process.exit(1);
