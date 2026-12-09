@@ -28,6 +28,7 @@ import compiler/core/borrowed
 import compiler/core/pretty
 import compiler/backend/js/from-core
 import compiler/backend/c/from-core
+import compiler/backend/typed/c-from-core
 import pretty/pprint
 import compiler/compile/options
 import compiler/common/file
@@ -79,7 +80,10 @@ pub fun code-gen(fl: flags, nt: newtypes, brw: borrowed, mbMain: maybe<(name, bo
                  // `koka/compile` command has to hand the path back to the client
                  // (which then runs or debugs it), and nothing else in the build
                  // returns it -- it is computed here and used here.
-                 on-exe: (path) -> _ () = fn(_p) ()): _ ()
+                 on-exe: (path) -> _ () = fn(_p) (),
+                 // the Core of every (transitive) import, which the typed backend
+                 // (`--typedc`) elaborates the module against
+                 typedImports: list<core> = []): _ ()
   phase-verbose(2, "codegen", modContext.show-plain)
   // pretty environment (upstream penv from flags with the module context)
   with nice-env
@@ -155,6 +159,10 @@ pub fun code-gen(fl: flags, nt: newtypes, brw: borrowed, mbMain: maybe<(name, bo
           print(out)
           if exitcode != 0 then throw("command failed:\n " ++ fl.node ++ " " ++ runname.string)
         _ -> ()
+    C | fl.typedC ->
+      val cBase = outBase.dirname.path / (modContext.module-name-to-path).path
+      code-gen-typed(fl, nt, cBase, mbMain, typedImports, c)
+      link-entry(fl, mbMain, cBase, modContext, cImports, entryEimports, clibs, csyslibs, on-exe)
     C ->
       val (cdoc, hdoc, ccore) =
         with val pp-env = PrettyEnv()
@@ -198,44 +206,70 @@ pub fun code-gen(fl: flags, nt: newtypes, brw: borrowed, mbMain: maybe<(name, bo
       // worker: measured, the front-end span stretched 258s -> 491s, since on a
       // serial dependency chain a single worker alternates front-end/clang --
       // a module is not announced ready until its compile RETURNS.)
-      // Link an executable when there's a `main`
-      // to run (a library module with no entry has nothing to link)
-      match mbMain
-        Just(_) ->
-          if fl.kklibIncludeDir != "" then
-            // `outBase.noext` leaves a trailing "." (lib/std/os/path.kk
-            // `change-ext(p,"")` always prepends a dot to the new -- empty --
-            // extension); build the extension-less exe path directly instead.
-            // `-o`/`--output` overrides the final executable path (upstream
-            // outFinalPath, extension-less by convention).
-            // use the module-name-encoded stem (like the .c/.h above, and like
-            // upstream's `lib_dir` exe naming) -- the plain source stem can
-            // collide with a DIRECTORY next to the source (test/lib/dir/)
-            val exePath = if fl.outFinalPath != "" then fl.outFinalPath.path
-                          else cBase
-            // the linker does not create the directory of `-o out/sub/app`
-            if fl.outFinalPath != "" then ensure-dir(exePath.dirname.path)
-            phase("linking", exePath.string)
-            match c-link(fl, CUnit(cBase.change-ext("c"), entryEimports), exePath, fl.kklibIncludeDir.path, cImports, clibs, csyslibs)
-              Nothing ->
-                phase("created", exePath.string)
-                on-exe(exePath)
-                // `-e`/evaluate runs the just-linked
-                // executable and its stdout is the actual test/run output
-                if fl.evaluate then
-                  val (out, exitcode) = run-exe(exePath, fl.execOpts)
-                  print(out)
-                  // a failing program fails the compile, as upstream `runSystem`
-                  // raises on a non-zero exit (so the driver exits non-zero)
-                  if exitcode != 0 then throw("command failed:\n " ++ exePath.string)
-              Just(diagnostics) ->
-                // A link failure fails the compile, as upstream `runCommand`
-                // raises: the driver reports it and exits non-zero, and the
-                // language server's `try` turns it into a response. It must
-                // not go straight to stdout, which in language-server mode is
-                // the JSON-RPC stream -- see `claim-stdout`.
-                throw("link failed for " ++ exePath.string ++ ":\n" ++ diagnostics)
-        Nothing -> ()
+      link-entry(fl, mbMain, cBase, modContext, cImports, entryEimports, clibs, csyslibs, on-exe)
       phase-verbose(3, "codegen done", modContext.show-plain)
     _ ->
       throw("code-gen: unsupported target " ++ fl.target.show)
+
+// Links an executable when there's a `main` to run (a library module with no entry has nothing to
+// link), from the module's generated C at `cBase`.
+fun link-entry(fl: flags, mbMain: maybe<(name, bool)>, cBase: path, modContext: name, cImports: list<c-unit>,
+               entryEimports: list<(string, maybe<string>, maybe<string>)>,
+               clibs: list<(string, maybe<string>, maybe<string>)>, csyslibs: list<string>,
+               on-exe: (path) -> _ ()): _ ()
+  match mbMain
+    Just(_) ->
+      if fl.kklibIncludeDir != "" then
+        // `outBase.noext` leaves a trailing "." (lib/std/os/path.kk
+        // `change-ext(p,"")` always prepends a dot to the new -- empty --
+        // extension); build the extension-less exe path directly instead.
+        // `-o`/`--output` overrides the final executable path (upstream
+        // outFinalPath, extension-less by convention).
+        // use the module-name-encoded stem (like the .c/.h above, and like
+        // upstream's `lib_dir` exe naming) -- the plain source stem can
+        // collide with a DIRECTORY next to the source (test/lib/dir/)
+        val exePath = if fl.outFinalPath != "" then fl.outFinalPath.path
+                      else cBase
+        // the linker does not create the directory of `-o out/sub/app`
+        if fl.outFinalPath != "" then ensure-dir(exePath.dirname.path)
+        phase("linking", exePath.string)
+        match c-link(fl, CUnit(cBase.change-ext("c"), entryEimports), exePath, fl.kklibIncludeDir.path, cImports, clibs, csyslibs)
+          Nothing ->
+            phase("created", exePath.string)
+            on-exe(exePath)
+            // `-e`/evaluate runs the just-linked
+            // executable and its stdout is the actual test/run output
+            if fl.evaluate then
+              val (out, exitcode) = run-exe(exePath, fl.execOpts)
+              print(out)
+              // a failing program fails the compile, as upstream `runSystem`
+              // raises on a non-zero exit (so the driver exits non-zero)
+              if exitcode != 0 then throw("command failed:\n " ++ exePath.string)
+          Just(diagnostics) ->
+            // A link failure fails the compile, as upstream `runCommand`
+            // raises: the driver reports it and exits non-zero, and the
+            // language server's `try` turns it into a response. It must
+            // not go straight to stdout, which in language-server mode is
+            // the JSON-RPC stream -- see `claim-stdout`.
+            throw("link failed for " ++ exePath.string ++ ":\n" ++ diagnostics)
+    Nothing -> ()
+
+// Generates the module's C with the typed backend (`backend/typed/c-from-core`), in place of the
+// regular C. The C of an entry module also defines `main`. The final IR is written first, so that
+// it is kept for debugging when validation fails.
+fun code-gen-typed(fl: flags, nt: newtypes, cBase: path, mbMain: maybe<(name, bool)>, imports: list<core>, c: core): _ ()
+  val (ir, diagnostics, result) = typed-c-from-core(fl.build-type, cBase.dirname, fl.parcReuse, fl.typedCheckAll, nt, imports, c)
+  write-text-file(cBase.change-ext("ir"), ir)
+  diagnostics.foreach(fn(d) phase-verbose(1, "typed", d))
+  match result
+    Left(err) -> throw(c.coreName.show ++ ": " ++ err)
+    Right((hdr, csrc)) ->
+      // `typed-c-main` includes the module's C; here it is appended to it instead
+      val main = match mbMain
+        Just((entry, _)) ->
+          val main-name = if fl.outputEntryName.is-empty then "main" else fl.outputEntryName
+          typed-c-main(main-name, fl.stackSize, c.coreName, entry).lines.drop(1).unlines
+        Nothing -> ""
+      write-text-file-atomic(cBase.change-ext("h"), hdr)
+      write-text-file-atomic(cBase.change-ext("c"), csrc ++ main)
+      phase-verbose(2, "wrote", cBase.change-ext("c").string)

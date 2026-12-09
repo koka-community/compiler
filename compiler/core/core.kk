@@ -51,7 +51,7 @@ val patFalse = pEFalse.fst
 pub val exprFalse = pEFalse.snd
 
 val pETrue = pat-expr-bool(nameTrue, 1)
-val patTrue = pETrue.fst
+pub val patTrue = pETrue.fst
 pub val exprTrue = pETrue.snd
 
 fun pat-expr-bool(n: name, tag: int): (pattern, expr)

@@ -70,6 +70,7 @@ pub val nameTpList      = "list".core-types-name
 pub val nameAssert      = nameCoreDebug.qualify("assert".new-name)
 pub val nameTrace   = nameCoreDebug.qualify("trace".new-name)
 pub val nameLog     = nameCoreDebug.qualify("log".new-name)
+pub val nameImpossible = nameCoreDebug.qualify("impossible".new-name)
 
 pub val nameCoreFileFile = nameCoreDebug.qualify(new-locally-qualified("", "file", "kk-file"))
 pub val nameCoreFileLine = nameCoreDebug.qualify(new-locally-qualified("", "file", "kk-line"))

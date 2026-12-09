@@ -193,6 +193,8 @@ pub struct flags
   optUnroll: int = -1
   optEagerPatBind: bool = False
   parcReuse: bool = True
+  typedC: bool = False               // generate C with the typed backend (`backend/typed`)
+  typedCheckAll: bool = False        // check the typed IR after every pass
   parcSpecialize: bool = True
   parcReuseSpecialize: bool = True   // upstream `parcReuseSpec`
   parcBorrowInference: bool = False
@@ -329,7 +331,7 @@ pub fun build-lib-variant(fl: flags): string
         WasmJs -> "-wasmjs"
         WasmWeb -> "-wasmweb"
         _ -> if fl.targetPlatform.has-compressed-fields then "-" ++ fl.targetArch ++ "c" else ""
-      fl.ccomp.ccName ++ arch
+      fl.ccomp.ccName ++ (if fl.typedC then "-typed" else "") ++ arch
     _ -> "js"
   pre ++ "-" ++ bt
 
@@ -587,6 +589,8 @@ pub val koka-flags-internal: list<flag<flags>> =
   fnum(10, ["inline"], fn(fl, i) fl(optInlineMax = i), "set 'n' as maximum inline threshold (=10)") ++
   fflag(["monadic"], fn(fl, b) fl(enableMon = b), "enable monadic translation") ++
   [bflag("", ["semi"], fn(fl, b) fl(semiInsert = b), "insert semicolons based on layout")] ++
+  [bflag("", ["typedc"], fn(fl, b) fl(typedC = b), "build only with the typed backend"),
+   bflag("", ["typedcheckall"], fn(fl, b) fl(typedCheckAll = b), "check the typed IR after every pass")] ++
   fflag(["binference"], fn(fl, b) fl(parcBorrowInference = b), "enable reuse inference (does not work cross-module!)") ++
   fflag(["reuse"], fn(fl, b) fl(parcReuse = b), "enable in-place update analysis") ++
   fflag(["dropspec"], fn(fl, b) fl(parcSpecialize = b), "enable drop specialization") ++

@@ -1989,7 +1989,8 @@ pub fun compile-module(fl: flags, srcPath: path, outBase: path, isEntry: bool, m
       // the interface is written from the optimized Core; the backend compiles its lowered form
       val coreLowered = core-lower-unsafe(fl, optGamma, optUniq, coreForGen)
       code-gen(fl, ntFull, modDefs.borrowed, mbMain, outBase, importsMap, inlineDefs, progX.name, coreForGen, coreLowered,
-               cImports, c-unit-eimports(mods, coreForGen, fl.build-type), clibs, csyslibs, on-exe)
+               cImports, c-unit-eimports(mods, coreForGen, fl.build-type), clibs, csyslibs, on-exe,
+               if fl.typedC then ordered.map(fn((_, m)) m.bmod/core) else [])
       val _tcg = tlog("  codegen", tcg0)
       // record the generated C file (same path code-gen writes, see cBase
       // there) so a later entry link can compile this module in
