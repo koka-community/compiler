@@ -814,18 +814,20 @@ pub fun make-let(defs: list<def-group>, expr: expr): expr
       Let(defs', body) -> Let(defs ++ defs', body)
       _ -> Let(defs, expr)
 
+// A type application stays flat: the arguments of an inner type application come first.
 pub fun make-type-app(e: expr, l: list<ktype>): expr
   match l
     Nil -> e
     _ -> match e
-      TypeApp(e1, l') -> TypeApp(e1, l ++ l')
+      TypeApp(e1, l') -> make-type-app(e1, l' ++ l)
       _ -> TypeApp(e, l)
 
+// Add a value application; the arguments of an inner application come first.
 pub fun add-apps(l: list<expr>, e: expr)
   match l
     Nil -> e
     _ -> match e
-      App(e1, l') -> App(e1, l ++ l')
+      App(e1, l') -> App(e1, l' ++ l)
       _ -> App(e, l)
 
 pub fun add-type-apps(l: list<type-var>, e: expr)

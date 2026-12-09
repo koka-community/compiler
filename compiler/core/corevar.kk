@@ -119,7 +119,7 @@ fun keep-type-args(sub: list<(t-name, expr)>): occ-subst
   sub.map fn((nm, e))
     fun replace(occurrence: expr): div expr
       match occurrence
-        TypeApp(_, targs) -> TypeApp(e, targs)
+        TypeApp(_, targs) -> make-type-app(e, targs) // flat, if `e` is a type application itself
         _ -> e
     (nm, replace)
 
@@ -169,7 +169,7 @@ pub fun expr/subst-occurrences(sub: occ-subst, ex: expr): div expr
       Nothing -> ex
     App(e1, e2) -> App(sub.expr/subst-occurrences(e1), sub.list/subst-occurrences(e2))
     TypeLam(tvs, e) -> TypeLam(tvs, sub.expr/subst-occurrences(e))
-    TypeApp(e, tp) -> TypeApp(sub.expr/subst-occurrences(e), tp)
+    TypeApp(e, tp) -> make-type-app(sub.expr/subst-occurrences(e), tp)
     Con -> ex
     ELit -> ex
     Let(dgs, e) ->
