@@ -413,58 +413,79 @@ fun infer-def-group(topLevel: bool, defgroup: syntax/syntax/def-group<ktype>, co
       else
         val sd = infer-effect/scope-depth
         val (gamma, infgamma, defs) = create-gammas(topLevel, sd, [], [], defs0)
-        val (coreDefsX, assumed) =
-          with extend-gamma(False, gamma)
-          with extend-inf-gamma-ex(topLevel, [], infgamma)
-          val assumed = defs.map(fn(d) lookup-inf-name(d.binder.name))
-          val coreDefs0 = defs.map(fn(d) infer-def(topLevel, Instantiated, d))
-          val coreDefs1 = coreDefs0.map(fn(cd) fix-canonical-name(True, cd))
-          (coreDefs1, assumed)
-        // re-analyze the mutual recursive groups
-        val scoreDefsX = coreDefsX.map(fn(cd) def/substitute(get-subst(), cd))
-        val coreGroups0 = regroup(scoreDefsX)
-        if topLevel then coreGroups0.foreach(check-rec-val)
-        // analyze divergence
-        val analyzed = coreGroups0.map fn(cgroup)
-          match cgroup
-            core/core/DefRec(cdefs) ->
-              if analyze-divergence(cdefs) then
-                val cdefs' = cdefs.map(add-divergent-effect)
-                (core/core/DefRec(cdefs'), cdefs'.map(defTName))
-              else (cgroup, [])
-            _ -> (cgroup, [])
-        val (coreGroups1, divTNamess) = analyzed.unzip
-        val divTNames = divTNamess.concat
-        // check assumed types against inferred types
-        val coreMap = defs.zip(assumed)
-        fun lookup-orig(cdef: core/core/def): _ (syntax/syntax/def<ktype>, maybe<(name, ktype)>)
-          match coreMap.find(fn((d, _)) d.binder.name == cdef.def-name.unqualify || d.binder.name == cdef.def-name)
-            Just(r) -> r
-            Nothing -> failure/fail("type/infer/infer-def-group: cannot find original definition for " ++ cdef.def-name.show)
-        val coreGroups2 = coreGroups1.map fn(cgroup)
-          match cgroup
-            core/core/DefRec(cdefs) -> core/core/DefRec(cdefs.map(fn(cd) infer-rec-def2(topLevel, cd, divTNames.any(fn(tn) tn == cd.defTName), lookup-orig(cd))))
-            core/core/DefNonRec(cd) -> core/core/DefNonRec(infer-rec-def2(topLevel, cd, divTNames.any(fn(tn) tn == cd.defTName), lookup-orig(cd)))
-        // add range info (for documentation)
+        // polymorphic signatures are checked after the other members are generalized, so their skolems cannot leak into them
+        val sigInfgamma = infgamma.filter(fn((_, info)) !info.typ.is-rho)
+        fun is-mono(d: syntax/syntax/def<ktype>): bool
+          match d.binder.expr
+            Ann(_, tp, _) -> tp.is-rho
+            _ -> True
+        val (monoDefs, sigDefs) = defs.partition(is-mono)
+        fun infer-members(ds: list<syntax/syntax/def<ktype>>)
+          ds.map(fn(d) fix-canonical-name(True, infer-def(topLevel, Instantiated, d)))
         fun group-defs(cgroup: core/core/def-group): list<core/core/def>
           match cgroup
             core/core/DefRec(cdefs) -> cdefs
             core/core/DefNonRec(cd) -> [cd]
+        val (monoCoreDefsX, sigCoreDefsX) =
+          with extend-gamma(False, gamma)
+          val monoCoreDefs0 = extend-inf-gamma-ex(topLevel, [], infgamma, { infer-members(monoDefs) })
+          val monoCoreDefs1 = monoCoreDefs0.map(fn(cd) def/substitute(get-subst(), cd))
+          val monoGroups = regroup(monoCoreDefs1)
+          if topLevel then monoGroups.foreach(check-rec-val)
+          monoGroups.foreach fn(g)
+            match g
+              core/core/DefRec(cdefs) -> if analyze-divergence(cdefs) then add-divergent-effect(cdefs)
+              _ -> ()
+          // the wildcards of the signatures are inferred with their members later: they stay open
+          val sigFree = sigInfgamma.map(fn((_, info)) info.typ.subst.free-type-vars).unions
+          val monoCoreDefs = generalize-rec-defs(sigFree, monoCoreDefs1)
+          // a member with a full signature is in `gamma` already; a second entry would make it ambiguous
+          val monoInferred = monoCoreDefs.filter(fn(cdef) gamma.find(fn((n, _)) n == cdef.def-name).is-nothing)
+          val sigCoreDefs0 =
+            with extend-inf-gamma-ex(topLevel, [], sigInfgamma)
+            with extend-inf-gamma-core(topLevel, [core/core/DefRec(monoInferred)])
+            infer-members(sigDefs)
+          // signatures in a divergent group must include `div` (the other members already have it if needed)
+          val groups = regroup(monoCoreDefs ++ sigCoreDefs0)
+          val sigNames = sigCoreDefs0.map(def-name)
+          if topLevel then groups.foreach(check-rec-val)
+          groups.foreach fn(g)
+            match g
+              core/core/DefRec(cdefs) -> if analyze-divergence(cdefs) then add-divergent-effect(cdefs.filter(fn(cd) sigNames.any(fn(n) n == cd.def-name)))
+              _ -> ()
+          // variables the other members still share (through those wildcards) are generalized below, jointly
+          val monoFree = monoCoreDefs.map(fn(cd) cd.ktype.subst.free-type-vars).unions
+          val sigCoreDefs = generalize-rec-defs(monoFree, sigCoreDefs0)
+          (monoCoreDefs, sigCoreDefs)
+        val (monoCoreDefs, sigCoreDefs) =
+          if sigCoreDefsX.is-nil || monoCoreDefsX.is-nil then (monoCoreDefsX, sigCoreDefsX)
+          else generalize-rec-defs(tvs/empty, monoCoreDefsX ++ sigCoreDefsX).split(monoCoreDefsX.length)
+        // re-analyze the mutual recursive groups
+        val coreGroups0 = regroup((monoCoreDefs ++ sigCoreDefs).map(fn(cd) def/substitute(get-subst(), cd)))
+        fun fix-sort(cdef: core/core/def)
+          cdef(sort = if topLevel || cdef.is-top-level then cdef.sort else DefVal)
+        val coreGroups2 = coreGroups0.map fn(cgroup)
+          match cgroup
+            core/core/DefRec(cdefs) -> core/core/DefRec(cdefs.map(fix-sort))
+            core/core/DefNonRec(cd) -> core/core/DefNonRec(cd.fix-sort)
+        // add range info (for documentation)
+        // the original definition is found by its name, since there may be overloaded names and the types are not fully determined yet
+        fun lookup-orig(cdef: core/core/def): _ syntax/syntax/def<ktype>
+          match defs.find(fn(d) d.binder.name == cdef.def-name.unqualify || d.binder.name == cdef.def-name)
+            Just(d) -> d
+            Nothing -> failure/fail("type/infer/infer-def-group: cannot find original definition for " ++ cdef.def-name.show)
         coreGroups2.foreach fn(cgroup)
-          cgroup.group-defs.foreach(fn(cd) add-range-info-core-def(topLevel, infer-env.contxt, lookup-orig(cd).fst, cd))
-        // a member's references to the other members get their final types and infos
-        // (its references to itself were replaced by infer-rec-def2)
-        val members = coreGroups2.map(group-defs).concat.map fn(cdef)
+          cgroup.group-defs.foreach(fn(cd) add-range-info-core-def(topLevel, infer-env.contxt, lookup-orig(cd), cd))
+        // every reference to a member, including its recursive uses, gets the member's final type and info
+        val sub = coreGroups2.map(group-defs).concat.map fn(cdef)
           val nameInfo = create-name-infoX(Public, cdef.def-name, sd, cdef.sort, cdef.nameRange, cdef.ktype, cdef.doc)
-          (cdef.def-name, cdef.ktype, nameInfo.core-var-info)
-        fun replace-siblings(cdef: core/core/def)
-          val ex = members.foldl(cdef.defExpr) fn(ex, (name, tp, info))
-            if name == cdef.def-name then ex else replace-rec-calls(name, tp, info, ex)
-          cdef(defExpr = ex)
+          (cdef.defTName, core/core/Var(cdef.defTName, nameInfo.core-var-info))
+        fun fix-uses(cdef: core/core/def)
+          cdef(defExpr = sub |-> cdef.defExpr)
         val coreGroups3 = coreGroups2.map fn(cgroup)
           match cgroup
-            core/core/DefRec(cdefs) -> core/core/DefRec(cdefs.map(replace-siblings))
-            core/core/DefNonRec(cd) -> core/core/DefNonRec(cd.replace-siblings)
+            core/core/DefRec(cdefs) -> core/core/DefRec(cdefs.map(fix-uses))
+            core/core/DefNonRec(cd) -> core/core/DefNonRec(cd.fix-uses)
         val x = (if topLevel then extend-gamma-core(True, coreGroups3, cont) else extend-inf-gamma-core(False, coreGroups3, cont))
         (coreGroups3, x)
 

@@ -103,13 +103,6 @@ fun checkEffectTp(rng: range)
 pub fun checkLocalScope(rng: range) 
   Check("a reference to a local variable escapes it's scope", rng)
 
-pub fun unskolemize(tp: ktype): _ ktype
-  val svs = tp.fsv.list
-  val uvs = svs.map(fn(tv) fresh-tvar(tv.kind, Meta))
-  val sub' = svs.zip(uvs).sub
-  val tpu = sub' |-> tp
-  tpu
-
 pub fun checkValue(rng: range) Check("Values cannot have an effect", rng)
 
 pub fun checkPolyValue(rng: range) Check("Polymorphic values cannot have an effect", rng)

@@ -1617,6 +1617,28 @@ fun resolve-one(ic: implicit-constraint, free: tvs): infer core/core/def
   solve-iconstraint(ic.evidence, tp)
   make-tdef(TName(ic.evidence, tp), ev)
 
+// Resolve the pending implicit constraints whose evidence variable satisfies `is-used` (and that can be solved now),
+// returning their evidence definitions in binding order (as for `make-defs-let`); all other constraints stay pending.
+// Used where the core that contains the evidence occurrences is not a single expression:
+// each member of a recursive group binds the evidence it uses (`generalize-rec-defs`).
+pub fun resolve-implicit-constraints-used-by(close: bool, free: tvs, is-used: (name) -> bool): _ list<core/core/def>
+  fun go(defs: list<core/core/def>, acc: list<implicit-constraint>, ics': list<implicit-constraint>): _ (list<core/core/def>, list<implicit-constraint>)
+    match ics'
+      Nil -> (defs, acc.reverse)
+      Cons(ic, ics-next) ->
+        if !is-used(ic.evidence) then go(defs, Cons(ic, acc), ics-next)
+        else
+          val determined = ic.canSolve.(free, ic)
+          val freeTv = ic.fuv.list
+          val force = freeTv.is-nil || freeTv.any(fn(tv) !free.member(tv))
+          if determined || force || close then
+            val (ev, tp) = ic.solve.(free, ic)
+            solve-iconstraint(ic.evidence, tp)
+            go(Cons(make-tdef(TName(ic.evidence, tp), ev), defs), acc, ics-next)
+          else
+            go(defs, Cons(ic, acc), ics-next)
+  map-implicit-constraints(fn(ics) go([], [], ics))
+
 fun try-resolve-implicit-constraints(close: bool, free: tvs): _ (core/core/expr -> core/core/expr)
   // resolve what constraints we can; unresolved ones are put back
   fun try-resolve-loop(defs: list<core/core/def>, acc: list<implicit-constraint>, ics': list<implicit-constraint>): _ (core/core/expr -> core/core/expr, list<implicit-constraint>)

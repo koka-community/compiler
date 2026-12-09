@@ -132,7 +132,7 @@ pub fun create-gammas(topLevel: bool, sd: int, gamma: list<(name, assumption/nam
             val qname = if topLevel then qualify(infer-env.contxt, name) else name
             match expr
               Ann(_, tp, _) ->
-                val info = create-name-infoX(Public, qname, sd, sort, nameRng, tp, doc) // may be off due to incomplete type: fixed later in infer-rec-def2
+                val info = create-name-infoX(Public, qname, sd, sort, nameRng, tp, doc) // may be off due to incomplete type: fixed after the group is generalized
                 val (g, ig, ds) = create-gammas(topLevel, sd, gamma, Cons((qname, info), infgamma), rest)
                 (g, ig, Cons(def, ds))
               _ ->
@@ -147,7 +147,7 @@ pub fun create-gammas(topLevel: bool, sd: int, gamma: list<(name, assumption/nam
                     val tres = operations/fresh-star()
                     create-name-infoX(Public, qname, sd, DefVal, nameRng, TFun(tpars, teff, tres), doc)
                   _ ->
-                    create-name-infoX(Public, qname, sd, DefVal, nameRng, operations/fresh-star(), doc) // must assume Val for now: fixed later in infer-rec-def2
+                    create-name-infoX(Public, qname, sd, DefVal, nameRng, operations/fresh-star(), doc) // must assume Val for now: fixed after the group is generalized
                 val def' = def(binder = binder(expr = Ann(expr, info.scheme, expr.range)))
                 val (g, ig, ds) = create-gammas(topLevel, sd, gamma, Cons((qname, info), infgamma), rest)
                 (g, ig, Cons(def', ds))
@@ -173,126 +173,75 @@ pub fun fix-canonical-name(isRec: bool, def: core/core/def): _ core/core/def
       val (_, _, info) = resolve-name(def.def-name, Just((def.ktype, def.nameRange)), def.nameRange) // should never fail
       def(def-name = info.canonical-name(def.def-name))
 
-// add the divergent effect to the type of a recursive core definition
-
-pub fun add-divergent-effect(def: core/core/def): _ core/core/def
-  val rng = def.nameRange
-  val (_, tp0, coref) = instantiate-noex(def.ktype, rng)
-  match tp0.split-fun-type
-    Nothing -> def // can happen if a value contains a data structure containing recursive functions that refer to the value
-    Just((targs, teff, tres)) ->
-
-      val tv = operations/fresh-effect()
-      val newEff = effect-extend(typeDivergent, tv)
-      val _ =
+// Add the divergent effect to the monomorphic types of a recursive group, or check that it is already part of their signature.
+// Only the effect is unified with `<div|_>`: instantiating and generalizing the type again would close an effect variable
+// that occurs only in the result effect (as in `prompt-local-var`) and reorder a signature's quantifiers.
+pub fun add-divergent-effect(defs: list<core/core/def>): _ ()
+  defs.foreach fn(def)
+    val rng = def.nameRange
+    val (_, tp, _) = skolemize-ex(def.ktype, rng)
+    match tp.split-fun-type
+      Nothing -> () // can happen if a value contains a data structure containing recursive functions that refer to the value
+      Just((_, teff, _)) ->
+        val tv = operations/fresh-effect()
         with val ctxt = checkEffectSubsume(rng)
-        infer-unify(rng, newEff, teff)
-      val snewEff = newEff.subst
-      val (resTp, _, resCore) =
-        with generalize(rng, rng, True)
-        (TFun(targs, snewEff, tres), typeTotal, coref(def.defExpr))
-      val _ =
-        with val ctxt = checkEffectSubsume(rng)
-        infer-subsume(rng, def.ktype, resTp)
-      def(ktype = resTp, defExpr = resCore)
+        infer-unify(rng, effect-extend(typeDivergent, tv), teff)
 
-// check the assumed type of a recursive definition against its inferred type and
-// generalize; fix up recursive occurrences that refer to the assumed (mono) type
+// Generalize recursive definitions over their inference variables (in front of their own quantifiers).
+// They use each other at exactly those variables, so each use becomes a type application to them.
+// The variables in `keep` are still in use elsewhere, as if they were free in the environment.
+pub fun generalize-rec-defs(keep: tvs, coreDefs0: list<core/core/def>): _ list<core/core/def>
+  val coreDefs = place-rec-evidence(coreDefs0)
+  val free = free-in-gamma() + keep
+  val nrhos = coreDefs.map(fn(cdef) normalizeX(True, free, cdef.ktype.split-type-scheme.snd.subst))
+  val rhos = nrhos.map(subst) // closing the effect of one member can change the types of others
+  val tvarss = rhos.map(fn(rho) rho.ofuv.filter(fn(tv) !free.member(tv)))
+  val uses = coreDefs.zip(tvarss).map fn((cdef, tvars))
+    (cdef.defTName, make-type-app(core/core/Var(cdef.defTName, InfoNone), tvars.map(TVar)))
+  fun generalize-def(cdef: core/core/def, rho: rho, tvars: list<type-var>)
+    val (bvars, bsub) = fresh-sub(Bound, tvars)
+    val body = (uses |-> cdef.defExpr).subst
+    val sigVars = cdef.ktype.split-type-scheme.fst
+    cdef(ktype = quantify-type(bvars, bsub |-> quantify-type(sigVars, rho)),
+         defExpr = add-type-lambdas(bvars, bsub |-> body))
+  val gdefs = coreDefs.zip(rhos.zip(tvarss)).map(fn((cdef, (rho, tvars))) generalize-def(cdef, rho, tvars))
+  // The uses still refer to the members at their monomorphic types: give them the generalized types now,
+  // so the group is well-typed before the caller fixes the variable info.
+  // (`analyze-divergence` takes the type of these bodies, and a recursive call that is matched on, as in `val (x,y) = f(..)`, has to have a function type.)
+  val polyUses = gdefs.map(fn(gdef) (gdef.defTName, core/core/Var(gdef.defTName, InfoNone)))
+  gdefs.map(fn(gdef) gdef(defExpr = polyUses |-> gdef.defExpr))
 
-pub fun infer-rec-def2(topLevel: bool, coreDef: core/core/def, divergent: bool, (def, mbAssumed): (syntax/syntax/def<ktype>, maybe<(name, ktype)>)): _ core/core/def
-  val rng = def.range
-  val nameRng = def.binder.name-range
-  val (resTp0, assumedTp, coref0) = match mbAssumed
-    Nothing -> (coreDef.ktype, coreDef.ktype, fn(e: core/core/expr) e)
-    Just((_qname, assumed)) ->
-      val assumedTp = assumed.subst
-      val (resTp, coref) =
-        with val ctxt = checkRec(rng)
-        infer-subsume(nameRng, assumedTp, coreDef.ktype)
-      (resTp.subst, assumedTp.subst, coref)
-  val resTpX = if topLevel then unskolemize(resTp0) else resTp0
-  val (resTp1, _, resCore1) =
-    with generalize(rng, nameRng, True)
-    (resTpX, typeTotal, coref0(coreDef.defExpr)) // typeTotal is ok since only functions are recursive (?)
-  val sassumedTp = assumedTp.subst
-  val sd = infer-effect/scope-depth
-  val name = coreDef.def-name
-  val csort = if topLevel || coreDef.is-top-level then coreDef.sort else DefVal
-  val info = create-name-infoX(Public, name, sd, csort, def.range, resTp1, def.doc).core-var-info
-  val (resTp2, coreExpr) = match resCore1
-    TypeLam(tvars, expr) | sassumedTp.is-rho -> // we assumed a monomorphic type, but generalized eventually
-      // fix it up by adding the polymorphic type application
-      val assumedTpX = normalize(True, sassumedTp)
-      val coreX = expr.subst
-      val (mvars, msub) = fresh-sub(Bound, tvars)
-      val resCoreX = replace-rec-calls(name, resTp1, info, msub |-> coreX)
-      val resCoreY = add-type-lambdas(mvars, resCoreX)
-      (resTp1, resCoreY)
-    _ | divergent -> // we added a divergent effect, fix up the occurrences of the assumed type
-      val assumedTpX = normalize(True, assumedTp).subst
-      val coreX = resCore1.subst
-      val resCoreX = replace-rec-calls(name, resTp1, info, coreX)
-      (resTp1, resCoreX)
-    _ -> // ensure we insert the right info (test: static/div2-ack)
-      val assumedTpX = normalize(True, assumedTp).subst
-      val coreX = resCore1.subst
-      val resCoreX = replace-rec-calls(name, resTp1, info, coreX)
-      (resTp1, resCoreX)
-  def/substitute(get-subst(), core/core/Def(name, resTp2, coreExpr, coreDef.vis, csort, coreDef.kinline, coreDef.nameRange, coreDef.doc))
-
-// Replace the references in `ex` to `name`, a member of a recursive group, by
-// references at its generalized type `tp`. The group was checked with `name` at the
-// type `occTp`: its annotation, or the monomorphic type assumed for it. A reference's
-// type arguments instantiate `occTp`, and are mapped to the ones that instantiate
-// `tp` at the same type (see `instance-type-args`). They cannot be reused as they are,
-// since an annotation can quantify in another order than `tp` (tests
-// cgen/rec-annot-order, cgen/rec-mutual-order), nor dropped, since a polymorphic
-// recursive call has arguments of its own (test cgen/rec-polytargs).
-pub fun replace-rec-calls(name: name, tp: ktype, info: var-info, ex: core/core/expr): _ core/core/expr
-  match ex.free-vars.list.find(fn(TName(n, _)) n == name)
-    Nothing -> ex
-    Just(TName(_, occTp)) ->
-      val to-tp-args = instance-type-args(name, occTp, tp)
-      fun type-args-of(occurrence: core/core/expr): list<ktype>
-        match occurrence
-          core/core/TypeApp(_, targs) -> targs
-          _ -> []
-      fun call(occurrence: core/core/expr): div core/core/expr
-        make-type-app(core/core/Var(TName(name, tp), info), to-tp-args(occurrence.type-args-of))
-      [(TName(name, occTp), call)].expr/subst-occurrences(ex)
-
-// Given the type `occTp` that the body of `name` was checked at, and its generalized
-// type `tp`, map the type arguments of an instance of `occTp` to those of the same
-// instance of `tp`; every instance of `occTp` is one of `tp`. The two can differ in
-// the order of their quantifiers, `tp` can close an effect row that `occTp`
-// quantifies over, and `tp` can quantify a variable that is free in `occTp` (the
-// wildcard in `act : () -> _ a`). Unifying their bodies, with the quantifiers of both
-// as unknowns, expresses each quantifier of `tp` in those of `occTp`. The unknowns
-// are meta variables. A variable free in a body and not quantified by its own scheme
-// must stay as it is, so it is a skolem during the unification: a meta variable can
-// be bound to a skolem, but not to a bound variable.
-fun instance-type-args(name: name, occTp: ktype, tp: ktype): _ ((list<ktype>) -> div list<ktype>)
-  val (occVars, occRho) = occTp.split-type-scheme
-  val (tpVars, tpRho) = tp.split-type-scheme
-  val fixed = ((occRho.free-type-vars - occVars) + (tpRho.free-type-vars - tpVars)).list
-  val (occMetas, occSub) = fresh-sub(Meta, occVars)
-  val (tpMetas, tpSub) = fresh-sub(Meta, tpVars)
-  val (skolems, toSkolem) = fresh-sub(Skolem, fixed)
-  match run-unify({ unify(toSkolem |-> (tpSub |-> tpRho), toSkolem |-> (occSub |-> occRho)) })
-    (Left(_), _) -> failure/fail("type/infer-helpers/instance-type-args: the type the body was checked at is not an instance of the generalized type: " ++ name.show)
-    (Right(_), usub) ->
-      val fromSkolem = skolems.zip(fixed.map(TVar)).sub
-      fn(targs)
-        if targs.length != occMetas.length then
-          unsafe-total({ failure/fail("type/infer-helpers/instance-type-args: type arguments of " ++ name.show) })
-        else
-          // after unification, a quantifier of `occTp` is a variable, or a type where `tp` closed it
-          fun arg-binding((occMeta, targ))
-            match usub |-> TVar(occMeta)
-              TVar(tv) -> [(tv, targ)]
-              _ -> []
-          val argSub = occMetas.zip(targs).flatmap(arg-binding).sub
-          tpMetas.map(fn(tpMeta) fromSkolem |-> (argSub |-> (usub |-> TVar(tpMeta))))
+// Discharge the implicit constraints raised inside a recursive group.
+// Its members are inferred `Instantiated`, so `infer-def` does not generalize them and their constraints
+// (e.g. the `hdiv` of reading a global reference that holds a function) are still pending here.
+// Each constraint whose evidence occurs in a member is solved now and its evidence is bound inside every member that uses it
+// (evidence can refer to other evidence, so the uses are closed over the solved definitions).
+// Constraints whose evidence occurs in no member belong to an enclosing scope and stay pending.
+fun place-rec-evidence(coreDefs: list<core/core/def>): _ list<core/core/def>
+  fun names(tns: set<t-name>): name-set
+    set/from-list(tns.list.map(get-name))
+  val free = free-in-gamma()
+  // solve until no new evidence is needed; later rounds are dependencies of earlier ones, so they bind first
+  fun solve(used: name-set, acc: list<core/core/def>): _ list<core/core/def>
+    val defs = resolve-implicit-constraints-used-by(False, free, fn(n) used.member(n))
+    if defs.is-nil then acc
+    else solve(defs.foldl(used, fn(us, d) us + d.defExpr.free-vars.names), defs ++ acc)
+  val evDefs = solve(coreDefs.foldl(set/empty(), fn(us, cdef) us + cdef.defExpr.free-vars.names), [])
+  if evDefs.is-nil then return coreDefs
+  // bind the evidence a member uses (transitively) around its body
+  fun close(us: name-set): div name-set
+    val us' = evDefs.foldl(us, fn(acc, d) if us.member(d.def-name) then acc + d.defExpr.free-vars.names else acc)
+    if us'.size == us.size then us else close(us')
+  fun place(cdef: core/core/def)
+    val uses = close(cdef.defExpr.free-vars.names)
+    val mine = evDefs.filter(fn(d) uses.member(d.def-name))
+    fun wrap(core: core/core/expr)
+      match core
+        Lam(pars, eff, body) -> Lam(pars, eff, make-defs-let(mine, body))
+        TypeLam(tpars, Lam(pars, eff, body)) -> TypeLam(tpars, Lam(pars, eff, make-defs-let(mine, body)))
+        _ -> make-defs-let(mine, core)
+    if mine.is-nil then cdef else cdef(defExpr = cdef.defExpr.wrap)
+  coreDefs.map(place)
 
 pub fun add-range-info-core-def(topLevel: bool, mod: name, def: syntax/syntax/def<ktype>, coreDef: core/core/def): _ ()
   val qname =
