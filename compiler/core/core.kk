@@ -673,7 +673,7 @@ pub fun branch/is-total(b: branch): _ bool
 pub fun guard/is-total(g: guard): _ bool
   g.body.is-total
 
-fun expr/is-total-fun(e: expr): _ bool
+pub fun expr/is-total-fun(e: expr): _ bool
   match e
     Lam(_, _, b) -> b.is-total
     TypeLam(_, ex) -> ex.is-total-fun

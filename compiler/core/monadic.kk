@@ -22,11 +22,13 @@ alias monadic-eff = <comp-flags,monadic,unique,pure>
 effect monadic
   val currentDef: list<def>
   val isInBind: bool
+  val currentEff: keffect // the effect of the enclosing function
 
 fun runMon(f)
   handle(f)
     val currentDef = Nil
     val isInBind = False
+    val currentEff = typeTotal
 
 pub fun top/mon-transform()
   with runMon()
@@ -45,6 +47,14 @@ fun set-current-def(d, f)
   with override
     val currentDef = Cons(d, currentDef)
     val isInBind = isInBind
+    val currentEff = currentEff
+  f()
+
+fun with-current-eff(eff, f)
+  with override
+    val currentDef = currentDef
+    val isInBind = isInBind
+    val currentEff = eff
   f()
 
 // transform a definition
@@ -79,7 +89,7 @@ fun mon-expr'(expr: expr, topLevel: bool): monadic-eff trans<expr>
       fn(k) f'(fn(ff) k(App(eopen, [ff])))
     // regular cases
     Lam(args, eff, body) ->
-      val body' = body.mon-expr
+      val body' = with-current-eff(eff, { body.mon-expr })
       fn(k) k(Lam(args, eff, body'(id)))
     App(f, args) ->
       val f' = f.mon-expr
@@ -90,7 +100,7 @@ fun mon-expr'(expr: expr, topLevel: bool): monadic-eff trans<expr>
         match rho.split-fun-type
           Just((_, feff, _)) -> feff
           _ -> failure/fail("core/monadic app: illegal application")
-      if (f.is-never-mon || !(ftp.is-mon-type || f.is-always-mon)) then
+      if (f.is-never-mon-call || !(ftp.is-mon-type || f.is-always-mon)) then
         fn(k) f'(fn(ff) applies(args', fn(argss) k(App(ff, argss))))
       else
         val namey = "y".unique-name
@@ -116,8 +126,9 @@ fun mon-expr'(expr: expr, topLevel: bool): monadic-eff trans<expr>
         val nameC = "c".unique-name
         val resTp = expr.type-of
         val tnameC = TName(nameC, resTp)
+        // the continuation runs the rest of the enclosing function, at its effect
+        val effTp = currentEff
         fn(k)
-          val effTp = typeTotal
           val contBody = k(Var(tnameC, InfoNone))
           val cont = Lam([tnameC], effTp, contBody)
           exprs'(fn(xss) apply-bind(resTp, effTp, contBody.type-of, Case(xss, bs'), cont))
@@ -132,10 +143,11 @@ fun mon-expr'(expr: expr, topLevel: bool): monadic-eff trans<expr>
         fn(k) k(TypeLam(tvars, body'(id)))
       else // the type variables scope over the whole computation, so bind its generalized result
         val nameY = "y".unique-name
+        val eff = currentEff
         fn(k)
           val resTp = expr.type-of
           val contBody = k(Var(TName(nameY, resTp), InfoNone))
-          apply-bind(resTp, typeTotal, contBody.type-of, TypeLam(tvars, body'(id)), Lam([TName(nameY, resTp)], typeTotal, contBody))
+          apply-bind(resTp, eff, contBody.type-of, TypeLam(tvars, body'(id)), Lam([TName(nameY, resTp)], eff, contBody))
     TypeApp(body, tps) ->
       val body' = body.mon-expr'(topLevel)
       fn(k) body'(fn(xx) k(TypeApp(xx, tps)))
@@ -222,6 +234,17 @@ fun is-never-mon(e: expr)
     TypeApp(e') -> e'.is-never-mon
     Var(v) -> v.get-name == nameDeref // TODO: remove special case?
     _ -> e.is-total
+
+// Calling this function expression never needs mon translation.
+// Unlike `is-never-mon`, which asks whether evaluating an expression is total, this asks whether calling its value is:
+// `.open(sel)(t)` (selecting a function field) is total to evaluate, but calling the selected function may yield.
+fun is-never-mon-call(e: expr)
+  match e
+    App(TypeApp(Var(open), [effFrom, _, _, _]), [_]) | open.get-name == nameEffectOpen ->
+      effFrom.is-type-total
+    TypeApp(e') -> e'.is-never-mon-call
+    Var(v) -> v.get-name == nameDeref
+    _ -> e.is-total-fun
 
 // Does this definition need any mon translation (sometimes deeper inside)
 fun is-mon-def(d: def)
