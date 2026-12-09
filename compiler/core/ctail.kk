@@ -73,7 +73,7 @@ fun ctail-def-group(dg: def-group, top-level: bool): ctail-eff list<def-group>
 */
 fun ctail-def(d: def, top-level: bool): ctail-eff list<def-group>
   with ctail-with-current-def(d)
-  match d.ktype.ctail-has-result-ref-type
+  match d.defExpr.type-of.ctail-has-result-ref-type
     Nothing -> [DefRec([d])]
     Just((tforall, targs, teff, tres)) ->
       // With polymorphic recursion a recursive call can be at another type than the
