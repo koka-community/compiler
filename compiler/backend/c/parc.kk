@@ -724,14 +724,6 @@ fun needs-dup-drop(tp: ktype): parc-effs bool
     Nothing -> True
     Just(di) -> needs-dup-drop-data(di)
 
-pub fun needs-dup-drop-data(info: data-info): bool
-  match info.def
-    DataDefValue(vr) | vr.is-raw -> False   // value types with no reference fields don't need a drop
-    _ -> match info.constrs
-      // structs with no fields (eg. Pad) don't need a drop
-      [ConInfo(params = Nil, valueRepr = ValueRepr(0, 0, _))] -> False
-      _ -> True
-
 fun is-value-type(tp: ktype): parc-effs bool
   get-data-def(tp).is-dataDefValue
 
@@ -837,13 +829,6 @@ fun is-box-type(tp: ktype): bool
     TApp(t, _) -> t.is-box-type
     _ -> False
 
-fun extract-data-def-type(tp: ktype): div maybe<name>
-  match tp.expand-syn
-    TApp(t, _) -> t.extract-data-def-type
-    TForAll(_, t) -> t.extract-data-def-type
-    TCon(TypeCon(nm, _)) -> Just(nm)
-    _ -> Nothing
-
 //--------------------------------------------------------------------------
 // Parc effect: derived accessors
 //--------------------------------------------------------------------------
@@ -942,22 +927,7 @@ fun owned-in-scope(vars: tnameset, f: () -> parc-effs expr): parc-effs expr
 
 //--------------------------------------------------------------------------
 // Newtype / data-info lookups
-// (upstream exports `getDataDef'`/`getDataInfo'`/`needsDupDropData` for use
-// by the reuse-analysis pass; ported here as `pub` for the same reason)
 //--------------------------------------------------------------------------
-
-pub fun get-data-info-x(newtypes: newtypes, tp: ktype): <exn,div> maybe<data-info>
-  match tp.extract-data-def-type
-    Nothing -> Nothing
-    Just(nm) | nm == nameTpBox -> Nothing
-    Just(nm) -> match newtypes.lookup-any(nm)
-      Nothing -> failure/fail("Core.Parc.getDataDefInfo: cannot find type: " ++ nm.show)
-      Just(di) -> Just(di)
-
-pub fun get-data-def-x(newtypes: newtypes, tp: ktype): <exn,div> maybe<data-def>
-  match get-data-info-x(newtypes, tp)
-    Just(di) -> Just(di.def)
-    Nothing -> Nothing
 
 fun get-data-info(tp: ktype): parc-effs maybe<data-info>
   get-data-info-x(parc-config.newtypes, tp)

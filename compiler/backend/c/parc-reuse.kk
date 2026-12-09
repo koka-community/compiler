@@ -78,23 +78,6 @@ fun ru-top-level-def(d: def): reuse-eff def
 // Main PARC algorithm
 //--------------------------------------------------------------------------
 
-fun get-ru-con-info(data-type: ktype, con-name: name): reuse-eff maybe<con-info>
-  match data-type.ru-extract-data-name
-    Nothing -> Nothing
-    Just(dname) -> match ru-newtypes.lookup-any(dname)
-      Nothing -> Nothing
-      Just(di) -> match di.constrs.filter(fn(ci) ci.name == con-name)
-        Cons(ci, _) -> Just(ci)
-        Nil -> Nothing
-
-fun ru-extract-data-name(tp: ktype): div maybe<name>
-  match tp.expand-syn
-    TForAll(_, t) -> t.ru-extract-data-name
-    TFun(_, _, t) -> t.ru-extract-data-name
-    TCon(TypeCon(nm, _)) -> Just(nm)
-    TApp(t, _) -> t.ru-extract-data-name
-    _ -> Nothing
-
 fun rux-to-assign(m: ru-match): reuse-eff (list<def-group>, (expr, bool /* is match? */))
   match m
     RuMatch(pres, arg) -> (pres.map(fn(pre) DefNonRec(make-def(name/nil, pre))), (arg, True))
@@ -342,23 +325,6 @@ fun rux-guard(g: guard): reuse-eff ((map<t-name,expr>) -> pure guard, available)
       val drops-here = reuse-drops.filter(fn(k, _v) !reused-here.member(k)).values
       Guard(test1, make-stats(drops-here ++ [expr1]))
 
-pub type reusable
-  NotReusable
-  ReusableWithSize(size: int)
-
-pub fun ru-is-reusable(repr: con-repr, platform: platform): reusable
-  val size = repr.alloc-size(platform)
-  // never try to reuse a Just-like constructor; `_noreuse`-suffixed types are a special
-  // case to allow benchmarking the effect of reuse analysis; size 0 indicates value types
-  if repr.is-con-as-just || repr.n.local.ends-with("_noreuse").bool || size == 0
-    then NotReusable
-    else ReusableWithSize(size)
-
-fun is-con-as-just(repr: con-repr): bool
-  match repr
-    ConAsJust -> True
-    _ -> False
-
 fun ru-try-reuse-con(cname: t-name, repr: con-repr, con-app: expr): reuse-eff expr
   match ru-is-reusable(repr, ru-platform)
     NotReusable -> con-app
@@ -439,7 +405,7 @@ fun ru-lazy-memoize(lazy-tname: t-name, arg: expr): reuse-eff expr
     else
       // generate alloc-at
       val args1 = args.map(rux-expr)
-      val mci = get-ru-con-info(cname.type-of, cname.get-name)
+      val mci = get-con-info(ru-newtypes, cname.type-of, cname.get-name)
       lazy-reuse(lazy-info, mci, cname, crepr, conx, args1)
 
   val body = match ds.lookup(lazy-tname.get-name)
@@ -698,33 +664,10 @@ fun ru-error(msg: string): reuse-eff a
 fun get-ru-fixed-data-alloc-size(data-type: ktype): reuse-eff maybe<(int, int)>
   get-fixed-data-alloc-size(ru-platform, ru-newtypes, data-type)
 
-// If all constructors of a type have the same shape, return the byte size and number of
-// scan fields. A function value has none: its size depends on what the closure
-// captures, and `get-data-info` would otherwise answer with the size of its result type.
-pub fun get-fixed-data-alloc-size(platform: platform, newtypes: newtypes, data-type: ktype): div maybe<(int, int)>
-  if data-type.split-fun-scheme.is-just then Nothing else
-    match get-data-info(newtypes, data-type)
-      Nothing -> Nothing
-      Just((data-name, data-info)) ->
-        if data-name.local.ends-with("_noreuse").bool then Nothing
-        else if data-info.def.is-value then Nothing
-        else
-          val size-scans = data-info.constrs.map(fn(ci) platform.scan-size(ci.valueRepr))
-          match size-scans
-            Cons(ss, rest) | rest.all(fn(s) s.fst == ss.fst && s.snd == ss.snd) -> Just(ss)
-            _ -> Nothing
-
 fun get-lazy-indirect-con(lazy-tname: t-name): reuse-eff maybe<(con-info, con-repr)>
-  match get-data-info(ru-newtypes, lazy-tname.type-of)
+  match extract-data-info(ru-newtypes, lazy-tname.type-of)
     Nothing -> Nothing
     Just((_, data-info)) ->
       match data-info.constrs.filter(fn(ci) ci.name.is-lazy-indirect-con-name)
         [ci] | ci.params.length == 1 -> Just((ci, data-info.con-repr(ci)))
         _ -> Nothing
-
-fun get-data-info(newtypes: newtypes, data-type: ktype): div maybe<(name, data-info)>
-  match data-type.ru-extract-data-name
-    Nothing -> Nothing
-    Just(nm) -> match newtypes.lookup-any(nm)
-      Just(di) -> Just((nm, di))
-      Nothing -> Nothing

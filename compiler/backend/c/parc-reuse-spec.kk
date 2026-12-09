@@ -92,7 +92,7 @@ fun ru-specialize(reuseName: t-name, info: var-info, conApp: expr): _ maybe<expr
     (App(conx, args), InfoReuse(PatCon(patConName, patConPatterns))) ->
       match conx.extract-conx
         Just((cname, repr)) ->
-          match get-con-info(conx.type-of, cname.get-name)
+          match ambient-con-info(conx.type-of, cname.get-name)
             Just(ci) ->
               val matches = args.zipwith(patConPatterns, try-match)
               val needsTag = !(patConName == cname)
@@ -194,19 +194,14 @@ pub fun gen-con-fields-assign(resultType: ktype, conName: t-name, conRepr: con-r
   App(Var(TName(nameConFieldsAssign, typeConFieldsAssign), InfoArity(0, fieldExprs.length + 1)),
       [Var(reuseName, InfoConField(conName, conRepr, TName(name/nil, typeReuse)))] ++ fieldExprs.map(snd))
 
-fun get-con-info(dataType: ktype, conName: name): _ maybe<con-info>
+// The newtypes are ambient here (`newtypes-eff`), so this looks the data type up through the effect.
+fun ambient-con-info(dataType: ktype, conName: name): _ maybe<con-info>
   match dataType.extract-data-name
     Just(dataName) ->
       match dataName.newtypes-lookup-any
         Just(dataInfo) -> dataInfo.constrs.find(fn(ci) ci.name == conName)
         Nothing -> Nothing
     Nothing -> Nothing
-
-fun extract-data-name(tp: ktype): _ maybe<name>
-  match tp.expand-syn
-    TFun(_, _, t) -> extract-data-name(t)
-    TCon(TypeCon(nm, _)) -> Just(nm)
-    _ -> Nothing
 
 //--------------------------------------------------------------------------
 // Utilities for readability

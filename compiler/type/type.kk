@@ -772,3 +772,11 @@ pub fun eq-types(t1: list<ktype>, t2: list<ktype>): _ bool
 
 fun match-effect(eff1: tau, eff2: tau): _ bool
   eq-type(eff1.order-effect, eff2.order-effect)
+
+// The name of the data type at the head of a type (under foralls and synonyms).
+pub fun extract-data-def-type(tp: ktype): div maybe<name>
+  match tp.expand-syn
+    TApp(t, _) -> t.extract-data-def-type
+    TForAll(_, t) -> t.extract-data-def-type
+    TCon(TypeCon(nm, _)) -> Just(nm)
+    _ -> Nothing

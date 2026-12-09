@@ -2,6 +2,7 @@
 module compiler/kind/newtypes
 
 import compiler/common/name
+import compiler/common/name-prim
 import std/data/map
 import compiler/common/name-collections
 import compiler/core/core
@@ -62,3 +63,60 @@ fun td/extract-newtypes(d: typedef): _ newtypes
     _ -> newtypes/empty
 
 // TODO: Pretty print
+
+//--------------------------------------------------------------------------
+// Data info of types
+//--------------------------------------------------------------------------
+
+// The data type of a type; `Nothing` for type variables, functions, and `box`.
+pub fun get-data-info-x(newtypes: newtypes, tp: ktype): <exn,div> maybe<data-info>
+  match tp.extract-data-def-type
+    Nothing -> Nothing
+    Just(nm) | nm == nameTpBox -> Nothing
+    Just(nm) -> match newtypes.lookup-any(nm)
+      Nothing -> failure/fail("kind/newtypes/get-data-info-x: cannot find type: " ++ nm.show)
+      Just(di) -> Just(di)
+
+pub fun get-data-def-x(newtypes: newtypes, tp: ktype): <exn,div> maybe<data-def>
+  match get-data-info-x(newtypes, tp)
+    Just(di) -> Just(di.def)
+    Nothing -> Nothing
+
+// The data type of a type (or of the result of a function type), with its name.
+pub fun extract-data-info(newtypes: newtypes, data-type: ktype): div maybe<(name, data-info)>
+  match data-type.extract-data-name
+    Nothing -> Nothing
+    Just(nm) -> match newtypes.lookup-any(nm)
+      Just(di) -> Just((nm, di))
+      Nothing -> Nothing
+
+// The name of the data type of a type, or of the result of a function type.
+pub fun extract-data-name(tp: ktype): div maybe<name>
+  match tp.expand-syn
+    TForAll(_, t) -> t.extract-data-name
+    TFun(_, _, t) -> t.extract-data-name
+    TApp(t, _) -> t.extract-data-name
+    TCon(TypeCon(nm, _)) -> Just(nm)
+    _ -> Nothing
+
+// The constructor info of a constructor, given its type and name.
+pub fun get-con-info(newtypes: newtypes, con-type: ktype, con-name: name): div maybe<con-info>
+  match extract-data-info(newtypes, con-type)
+    Just((_, di)) -> di.constrs.find(fn(ci) ci.name == con-name)
+    Nothing -> Nothing
+
+// If all constructors of a type have the same shape, return the byte size and number of
+// scan fields. A function value has none: its size depends on what the closure
+// captures, and `extract-data-info` would otherwise answer with the size of its result type.
+pub fun get-fixed-data-alloc-size(platform: platform, newtypes: newtypes, data-type: ktype): div maybe<(int, int)>
+  if data-type.split-fun-scheme.is-just then Nothing else
+    match extract-data-info(newtypes, data-type)
+      Nothing -> Nothing
+      Just((data-name, data-info)) ->
+        if data-name.local.ends-with("_noreuse").bool then Nothing
+        else if data-info.def.is-value then Nothing
+        else
+          val size-scans = data-info.constrs.map(fn(ci) platform.scan-size(ci.valueRepr))
+          match size-scans
+            Cons(ss, rest) | rest.all(fn(s) s.fst == ss.fst && s.snd == ss.snd) -> Just(ss)
+            _ -> Nothing

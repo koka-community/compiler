@@ -1050,3 +1050,29 @@ pub fun pattern/dep(p: pattern): _ deps
     PatCon(tn, pats) -> tn.dep + deps/unions(pats.map(dep))
     PatVar(_, p) -> p.dep
     _ -> set/empty()
+
+// Can a constructor be reused, and with which allocation size.
+pub type reusable
+  NotReusable
+  ReusableWithSize(size: int)
+
+pub fun ru-is-reusable(repr: con-repr, platform: platform): reusable
+  val size = repr.alloc-size(platform)
+  // never try to reuse a Just-like constructor; `_noreuse`-suffixed types are a special
+  // case to allow benchmarking the effect of reuse analysis; size 0 indicates value types
+  if repr.is-con-as-just || repr.n.local.ends-with("_noreuse").bool || size == 0
+    then NotReusable
+    else ReusableWithSize(size)
+
+fun is-con-as-just(repr: con-repr): bool
+  match repr
+    ConAsJust -> True
+    _ -> False
+
+pub fun needs-dup-drop-data(info: data-info): bool
+  match info.def
+    DataDefValue(vr) | vr.is-raw -> False   // value types with no reference fields don't need a drop
+    _ -> match info.constrs
+      // structs with no fields (eg. Pad) don't need a drop
+      [ConInfo(params = Nil, valueRepr = ValueRepr(0, 0, _))] -> False
+      _ -> True

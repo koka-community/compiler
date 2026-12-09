@@ -564,15 +564,8 @@ pub fun infer-implicit-param(par: value-binder<maybe<ktype>, maybe<syntax/syntax
 // the type annotation (`.?key : child`) takes precedence over the
 // parameter name: it is the declared type of the parameter
 
-pub fun type-con-name-of(tp: ktype): div maybe<name>
-  match tp.expand-syn
-    TCon(tcon) -> Just(tcon.name)
-    TApp(t, _) -> t.type-con-name-of
-    TForAll(_, t) -> t.type-con-name-of
-    _ -> Nothing
-
 pub fun infer-implicit-unpack(rng: range, nrng: range, pname: name, qname: name, mb-par-tp: maybe<ktype>): _ (syntax/syntax/expr<ktype> -> syntax/syntax/expr<ktype>)
-  val mb-annot-info = match mb-par-tp.map(type-con-name-of)
+  val mb-annot-info = match mb-par-tp.map(extract-data-def-type)
     Just(Just(tcname)) -> newtypes-lookup-any(tcname)
     _ -> Nothing
   val mb-name-info = newtypes-lookup-any(qname)

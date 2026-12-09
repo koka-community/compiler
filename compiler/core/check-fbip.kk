@@ -28,8 +28,6 @@ import compiler/type/assumption
 import compiler/core/core
 import compiler/core/corevar
 import compiler/core/borrowed
-import compiler/backend/c/parc
-import compiler/backend/c/parc-reuse
 import pretty/pprint
 import std/data/set
 import std/data/sort
