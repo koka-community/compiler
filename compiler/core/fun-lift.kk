@@ -87,14 +87,13 @@ fun lift-defgroup(defg: def-group, topLevel: bool)
     match defg
       DefNonRec(d) -> [DefNonRec(d.lift-def(False))]
       DefRec(defs) ->
-        val pinfoss = defs.map(param-infos)
         val exprDocs = defs.map(fn(d) (d.defExpr, d.doc))
         val exprs = defs.map(defExpr)
         val names = defs.map(defTName)
         val fvs = exprs.map(free-locals).unions - names
         val tvs = exprs.map(free-type-vars).unions
         // upstream: `tnamesList`/`tvsList` -- sorted set iteration
-        val (callExprs, liftedDefs0) = pinfoss.zip(names.zip(exprDocs)).map(fn((infos, (name, doc))) make-def(fvs.tnames-list, tvs.tvs-sorted, infos, name, doc)).unzip
+        val (callExprs, liftedDefs0) = defs.zip(names.zip(exprDocs)).map(fn((d, (name, doc))) make-def(fvs.tnames-list, tvs.tvs-sorted, d, name, doc)).unzip
         val subst = names.zip(callExprs)
         val liftedDefs = liftedDefs0.map(_.subst-with-lifted-expr(subst))
         val groups = DefRec(liftedDefs).lift-defgroup(True) // lift all recs to top-level
@@ -130,9 +129,10 @@ fun lift-branch(Branch(pat, guards): branch)
 fun lift-guard(Guard(test, expr): guard)
   Guard(test.lift-expr(False), expr.lift-expr(False))
 
-fun make-def(fvs: list<t-name>, tvs: list<type-var>, pinfos: list<param-info>, origName: t-name, (expr, doc): (expr, string))
+fun make-def(fvs: list<t-name>, tvs: list<type-var>, d: def, origName: t-name, (expr, doc): (expr, string))
   val dnames = current-def-names()
   val (name, inl) = unique-name-current-def()
+  val fip = lifted-fip(d)
   fun unwild(TName(nm, tp): t-name)
     TName(if nm.is-wildcard then nm.un-wildcard else nm, tp) 
   val (tpars, pars, eff, body) = match expr
@@ -142,16 +142,22 @@ fun make-def(fvs: list<t-name>, tvs: list<type-var>, pinfos: list<param-info>, o
   val alltpars = tvs ++ tpars
   val allpars = fvs ++ pars
   val allargs = allpars.map(Var(_, InfoNone))
-  val allpinfos = fvs.map(fn(_) Own) ++ pinfos
+  val allpinfos = fvs.map(fn(_) Own) ++ d.param-infos
   val liftedFun = add-type-lambdas(alltpars, Lam(allpars, eff, body))
   val liftedTp = liftedFun.type-of
   val funExpr = Var(TName(name, liftedTp), InfoArity(alltpars.length, allargs.length))
   val etaExpr = match (tvs, fvs)
     (Nil, Nil) -> funExpr
     _ -> add-type-lambdas(tpars, Lam(pars, eff, App(beta/add-type-apps(alltpars, funExpr), allargs)))
-  val liftedDef = Def(name, liftedTp, liftedFun, Private, def-fun(allpinfos), inl, null, 
+  val liftedDef = Def(name, liftedTp, liftedFun, Private, def-fun-ex(allpinfos, fip), inl, null, 
                       "// lifted local: " ++ (dnames ++ [origName.get-name]).map(_.unqualify.show).join(", ") ++ "\n" ++ doc)
   (etaExpr, liftedDef)
+
+// A lifted local function keeps its FIP annotation when the enclosing top-level definition is annotated.
+fun lifted-fip(d: def): _ fip-t
+  match (currentDef.last.unjust.sort, d.sort)
+    (DefFun(_, top), DefFun(_, fip)) | !top.is-top -> fip
+    _ -> noFip
 
 fun unique-name-current-def()
   val current = currentDef.last.unjust
