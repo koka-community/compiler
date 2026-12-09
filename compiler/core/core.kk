@@ -665,6 +665,7 @@ pub fun expr/is-total(e: expr): _ bool
     ELit -> True
     Let(dgs, ex) -> dgs.flatten.all(is-total) && ex.is-total
     Case(exps, brnchs) -> exps.all(is-total) && brnchs.all(is-total)
+    App(TypeApp(Var(open)), [arg]) | open.get-name == nameEffectOpen -> arg.is-total // a cast
     App(f, args) -> f.is-total-fun && args.all(is-total)
 
 pub fun branch/is-total(b: branch): _ bool
@@ -682,6 +683,7 @@ pub fun expr/is-total-fun(e: expr): _ bool
     ELit -> True
     Let(dgs, e1) -> dgs.flatten.all(is-total) && e1.is-total-fun
     Case(exps, brnchs) -> exps.all(is-total-fun) && brnchs.all(is-total-fun)
+    App(TypeApp(Var(open)), [f]) | open.get-name == nameEffectOpen -> f.is-total-fun // calling the cast `.open(f)` calls `f`
     App(f, args) -> e.type-of.has-total-effect && f.is-total-fun && args.all(is-total)
     Var(v) -> v.get-name == nameBox || v.get-name == nameUnbox
 

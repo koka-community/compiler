@@ -31,6 +31,7 @@ fun is-divergent-body(b: expr, dname: name)
   match b
     TypeLam(_, expr) -> expr.is-divergent-body(dname)
     TypeApp(expr) -> expr.is-divergent-body(dname)
+    App(TypeApp(Var(openName)), [expr]) | openName.get-name == nameEffectOpen -> expr.is-divergent-body(dname) // see through .open
     Lam(pars, _, e) -> e.is-divergent-fun(pars, dname)
     _ -> True
 

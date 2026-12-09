@@ -57,22 +57,21 @@ fun top-down(ex: expr): simp-eff expr
     App(assert as Var(nm), [msg, cond]) | nm.get-name == nameAssert ->
       if simp-env.ndebug then exprUnit
       else App(assert, [msg, cond])
-    // remove identity open applications; need to be careful about total effects
-    App(app as TypeApp(Var(openName), [effFrom, effTo, _tpFrom, _tpTo]), [arg]) | openName.get-name == nameEffectOpen ->
-      val (lsFrom, tlFrom) = effFrom.extract-handled-effect
-      val (lsTo, tlTo) = effTo.extract-handled-effect
-      if arg.has-no-effect-expr ||
-         (match-type(tlFrom, tlTo) && lsFrom.length == lsTo.length &&
-          lsFrom.zip(lsTo).all(fn((t1, t2)) match-type(t1, t2))) then arg
-      // upstream falls THROUGH to the next equation when the identity guard
-      // fails: a non-identity open is still removed in the unsafe (final) pass
-      elif simp-env.is-unsafe then arg
-      else App(app, [arg])
-    // remove all open applications (only if all transformations are done)
-    App(app as TypeApp(Var(openName)), [arg]) | openName.get-name == nameEffectOpen ->
-      if simp-env.is-unsafe then arg else App(app, [arg])
-    App(app as TypeApp(Var(_, InfoExternal("#1"))), [arg]) ->
-      if simp-env.is-unsafe then arg else App(app, [arg])
+    // Remove identity open applications; this must happen before open resolve to enable tail call optimization.
+    // Only an exact identity (up to the order of labels) is removed:
+    // an open between different effects with the same handled effects is an identity at run time, but removing it changes the type of the expression.
+    // Such opens stay as casts until the backends erase them (`core-lower-unsafe`).
+    // Any other open, like an identity external, is removed only when unsafe, since the effect types no longer match up.
+    App(TypeApp(Var(openName), [effFrom, effTo, _, _]), [arg]) | openName.get-name == nameEffectOpen ->
+      if match-type(effFrom.order-effect, effTo.order-effect) || simp-env.is-unsafe then arg else ex
+    // Remove an open in call position when it is an identity at run time: `.open(f)(args)` ~> `f(args)`.
+    // This is type-correct since a call is checked against the parameter and result types of `f`, not against the effect of its context;
+    // it enables beta reduction, inlining, and tail calls.
+    App(fopen as App(TypeApp(Var(openName), [effFrom, effTo, _, _]), [f]), args) | openName.get-name == nameEffectOpen ->
+      if is-runtime-identity-open(effFrom, effTo, f) then top-down(App(f, args))
+      else top-down-app(ex, fopen, args)
+    App(f, [arg]) | f.is-identity-fun ->
+      if simp-env.is-unsafe then arg else ex
     // beta reduction
     App(Lam(pars, _, body), args) | pars.length == args.length ->
       val avoid = body.bound-names
@@ -110,11 +109,19 @@ fun top-down(ex: expr): simp-eff expr
     // float let bindings
     TypeApp(Let(binds, e), targs) ->
       Let(binds, TypeApp(e, targs))
-    App(f, args) ->
-      val (fbinds, fexpr) = f.float-let
-      val (abinds, aexprs) = float-args(fexpr.is-total, args)
-      make-let(fbinds ++ abinds, App(fexpr, aexprs)) // note: assumes unique bindings!
+    App(f, args) -> float-app(f, args)
     _ -> ex
+
+// The rules of `top-down` that apply to a call of an open `fopen` that is not an identity at run time.
+fun top-down-app(ex: expr, fopen: expr, args: list<expr>): simp-eff expr
+  match args
+    [arg] | fopen.is-identity-fun -> if simp-env.is-unsafe then arg else ex
+    _ -> float-app(fopen, args)
+
+fun float-app(f: expr, args: list<expr>): simp-eff expr
+  val (fbinds, fexpr) = f.float-let
+  val (abinds, aexprs) = float-args(fexpr.is-total, args)
+  make-let(fbinds ++ abinds, App(fexpr, aexprs)) // note: assumes unique bindings!
 
 // An argument's bindings move before the function and the earlier arguments,
 // so they may float only while all of those are total: `f(g(), val x = h(); x)`
@@ -141,6 +148,23 @@ fun float-let(e: expr): (list<def-group>, expr)
       val (binds', body') = body.float-let
       (binds ++ binds', body')
     _ -> ([], e)
+
+// `.open` or an identity external (`inline "#1"`, such as `unsafe-total-cast` or `pretend-decreasing`), or one applied to another (`.open(cast-ev1)`):
+// applied to one argument, it changes at most the effects in its type.
+pub fun is-identity-fun(f: expr): bool
+  match f
+    TypeApp(Var(_, InfoExternal("#1"))) -> True
+    TypeApp(Var(g)) -> g.get-name == nameEffectOpen
+    App(g, [h]) -> g.is-identity-fun && h.is-identity-fun
+    _ -> False
+
+// Is `.open<effFrom,effTo>(arg)` an identity at run time?
+// Yes if both effects have the same handled effects (so the evidence vector is the same), or if `arg` is a constructor or literal.
+fun is-runtime-identity-open(effFrom: keffect, effTo: keffect, arg: expr)
+  val (lsFrom, tlFrom) = effFrom.extract-handled-effect
+  val (lsTo, tlTo) = effTo.extract-handled-effect
+  arg.has-no-effect-expr ||
+    (match-type(tlFrom, tlTo) && lsFrom.length == lsTo.length && lsFrom.zip(lsTo).all(fn((t1, t2)) match-type(t1, t2)))
 
 fun has-no-effect-expr(e: expr): bool
   match e
@@ -346,16 +370,32 @@ fun bottom-up(ex: expr): simp-eff expr
     // box/unbox cancel
     App(Var(v), [App(Var(w), [arg])])
         | (v.get-name == nameUnbox && w.get-name == nameBox) || (w.get-name == nameUnbox && v.get-name == nameBox) -> arg
-    // eta contract
-    Lam(pars, _, App(f as Var(_, info), args)) | !info.is-infoExternal && pars.length == args.length ->
+    // eta contract: `fn(x1...xn) f(x1,...,xn)` ~> `f`, also under identity casts: `fn(x1...xn) .open(f)(x1,...,xn)` ~> `.open(f)`.
+    // If the effect of `f` differs from the effect of the lambda, `f` is opened to it, so the type stays the same.
+    Lam(pars, eff, App(f, args)) | pars.length == args.length && f.uncast.is-non-external-var ->
       fun arg-match-par((par: t-name, arg: expr))
         match arg
           Var(name) -> par == name
           _ -> False
-      if pars.zip(args).all(arg-match-par) then f else ex
+      if !pars.zip(args).all(arg-match-par) then ex
+      else
+        val tpF = f.type-of
+        match tpF.split-fun-type
+          Just((_, effF, _)) -> if match-type(effF.order-effect, eff.order-effect) then f else open-effect(effF, eff, tpF, ex.type-of, f)
+          _ -> f
     Lam(pars, eff, App(Var(ret), [arg])) | ret.get-name == nameReturn ->
       Lam(pars, eff, arg)
     _ -> ex
+
+fun uncast(e: expr): expr
+  match e
+    App(g, [x]) | g.is-identity-fun -> x.uncast
+    _ -> e
+
+fun is-non-external-var(e: expr): bool
+  match e
+    Var(_, info) -> !info.is-infoExternal
+    _ -> False
 
 fun match-on-con-ok(name: t-name, args: list<expr>, branches: list<branch>): _ bool
   branches.head.map(fn(b) b.patterns.length == 1).default(False) &&
@@ -509,11 +549,20 @@ pub fun dg/simplify(dg: def-group): simp-eff def-group
     DefNonRec(def) -> DefNonRec(def.def/simplify)
 
 pub fun def/simplify(d: def): simp-eff def
-  val expr' = match d.defExpr
+  val expr' = match d.defExpr.strip-identity-open
     TypeLam(tvs, Lam(pars, eff, body)) -> TypeLam(tvs, Lam(pars, eff, body.expr/simplify))
     Lam(pars, eff, body) -> Lam(pars, eff, body.expr/simplify)
     e -> e.expr/simplify
   d(defExpr = expr')
+
+// Subsuming a definition against its annotation can wrap its body in an identity `.open` (for example from `ioc` to its expansion).
+// Removing it makes the body a function again.
+fun strip-identity-open(e: expr)
+  match e
+    TypeLam(tvs, body) -> TypeLam(tvs, body.strip-identity-open)
+    App(TypeApp(Var(openName), [effFrom, effTo, _, _]), [body]) | openName.get-name == nameEffectOpen ->
+      if match-type(effFrom.order-effect, effTo.order-effect) then body.strip-identity-open else e
+    _ -> e
 
 pub fun expr/simplify(e: expr): simp-eff expr
   val td = top-down(e)

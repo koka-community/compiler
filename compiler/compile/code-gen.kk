@@ -64,6 +64,8 @@ pub fun with-pp-env-from-flags(fl: flags, action: () -> <pp-env|e> a): e a
 pub fun code-gen(fl: flags, nt: newtypes, brw: borrowed, mbMain: maybe<(name, bool)>,
                  outBase: path, importsMap0: import-map,
                  inlineDefs: list<inline-def>, modContext: name, c: core,
+                 // the Core the backend compiles: `c` lowered by `core-lower-unsafe`; the interface is written from `c`
+                 coreC: core,
                  // locally-compiled imported modules in build order, linked
                  // into the entry executable (upstream `codeGenLinkC`'s objs)
                  cImports: list<c-unit> = [],
@@ -94,7 +96,7 @@ pub fun code-gen(fl: flags, nt: newtypes, brw: borrowed, mbMain: maybe<(name, bo
   if get-env-value("KOKA_SHOW_FCORE").is-just then
     val fcoreDoc =
       with val pp-env = PrettyEnv(coreIface=False)
-      pretty-core(fl.target, inlineDefs, c)
+      pretty-core(fl.target, inlineDefs, coreC)
     emit-line(fcoreDoc.show)
   // --showcore prints the final OPTIMIZE core (with
   // definition bodies); --showfcore does too but only on non-C targets (on C
@@ -105,7 +107,7 @@ pub fun code-gen(fl: flags, nt: newtypes, brw: borrowed, mbMain: maybe<(name, bo
   if fl.showCore || (fl.showFinalCore && !isCTarget) then
     val coreDoc =
       with val pp-env = pp-env-from-flags(fl, coreShowDef=fl.showCore)
-      pretty-core(fl.target, inlineDefs, c)
+      pretty-core(fl.target, inlineDefs, coreC)
     emit-line(coreDoc.show)
   // interface: coreIface=True, including the inline section
   val ifaceDoc =
@@ -133,7 +135,7 @@ pub fun code-gen(fl: flags, nt: newtypes, brw: borrowed, mbMain: maybe<(name, bo
     JS ->
       val jsDoc =
         with val pp-env = PrettyEnv()
-        javascript-from-core(fl.build-type, mbMain, c.imports, c)
+        javascript-from-core(fl.build-type, mbMain, coreC.imports, coreC)
       val jsname = outBase.change-ext("mjs")
       write-text-file(jsname, jsDoc.show)
       phase-verbose(2, "wrote", jsname.string)
@@ -159,7 +161,7 @@ pub fun code-gen(fl: flags, nt: newtypes, brw: borrowed, mbMain: maybe<(name, bo
         with withNewtypes(nt)
         cFromCore(CDefault, fl.build-type, outBase.dirname.path, fl.targetPlatform, nt, brw,
                   fl.parcReuse, fl.parcSpecialize, fl.parcReuseSpecialize, fl.parcBorrowInference,
-                  fl.optEagerPatBind, fl.stackSize, mbMain, c)
+                  fl.optEagerPatBind, fl.stackSize, mbMain, coreC)
       // --showfcore on the C
       // target prints the BACKEND core (after box/parc/reuse -- this is what
       // the parc test suite inspects), with definition bodies, no inlines

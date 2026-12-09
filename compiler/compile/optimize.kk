@@ -34,7 +34,8 @@ import compiler/compile/options
 import std/data/map
 import compiler/common/name-collections
 
-pub fun core-optimize(fl: flags, nt: newtypes, gamma0: gamma, inls: inlines, coreProgram: core): _ (core, list<inline-def>)
+// The optimized Core is type-correct and shared by all backends; the returned counter continues in `core-lower-unsafe`.
+pub fun core-optimize(fl: flags, nt: newtypes, gamma0: gamma, inls: inlines, coreProgram: core): _ (core, list<inline-def>, int)
   with common/unique/run-unique(10000)
   // DIAGNOSTIC (KOKA_UNIQ_TRACE=1): this pass has its OWN counter starting at
   // 10000, so the entry module's outer counter cannot show what happens here.
@@ -147,9 +148,6 @@ pub fun core-optimize(fl: flags, nt: newtypes, gamma0: gamma, inls: inlines, cor
   inline-defs(2 * fl.optInlineMax, inls.inlines-filter(is-primitive-name))
   opt-fp("08-prim-inline")
 
-  // remove remaining open calls; this may change effect types
-  simplify-defs(True, ndebug, fl.simplify, 0) // unsafe
-
   // final simplification
   simplifyDupN()
   checkCoreDefs("final")
@@ -170,4 +168,20 @@ pub fun core-optimize(fl: flags, nt: newtypes, gamma0: gamma, inls: inlines, cor
                             .map(fn(nm) Kimport(nm, "", Private, "", provenance = ImportCompiler))
   val coreFinal = coreProgram(defs = coreDefsFinal,
                               imports = coreProgram.imports ++ inlineImports).core/uniquefy
-  (coreFinal, allInlineDefs)
+  (coreFinal, allInlineDefs, get-unique())
+
+// Lowering for the C and JavaScript backends: erase the remaining `.open` calls and identity externals, which changes effect types.
+// It continues the counter of `core-optimize`, so the names it creates do not clash with the optimized Core's.
+pub fun core-lower-unsafe(fl: flags, gamma0: gamma, uniq: int, core: core): _ core
+  with common/unique/run-unique(uniq)
+  var dgs := core.defs
+  with handler
+    fun get-core-defs() dgs
+    fun set-core-defs(d) dgs := d
+    fun phaseError(s) throw("core lower: " ++ s)
+  with handler
+    fun get-gamma() gamma0
+  val ndebug = fl.optimize > 0
+  simplify-defs(True, ndebug, fl.simplify, 0) // unsafe
+  if fl.simplify >= 0 then simplify-defs(False, ndebug, fl.simplify, fl.simplifyMaxDup)
+  core(defs = dgs).core/uniquefy

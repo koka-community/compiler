@@ -137,7 +137,7 @@ pub fun pure-match-shape(tp1: ktype, tp2: ktype): _ bool
 pub fun subsume(rng: range, free: tvs, tp1: ktype, tp2: ktype): _ (ktype, rho, expr -> _ expr)
   // skolemize, instantiate and unify
   val (sks, rho1, _) = skolemize-ex(tp1, rng)
-  val (tvs, rho2, _) = operations/instantiate-ex(tp2, rng)
+  val (_, rho2, core2) = operations/instantiate-ex(tp2, rng)
   unify(rho2, rho1)
   // escape check: no skolems should escape into the environment
   val sub = get-subst()
@@ -152,7 +152,7 @@ pub fun subsume(rng: range, free: tvs, tp1: ktype, tp2: ktype): _ (ktype, rho, e
   val tp = quantify-type(vars, subx |-> rho1) // TODO: do rho1 and we get skolem errors: see Prelude.choose
   fun core-next(expr) 
     add-type-lambdas(vars, // generalize 
-                subx |-> beta/add-type-apps(tvs, expr))
+                subx |-> core2(expr)) // type arguments, and the .open of `extend`
   // return
   (tp, sub |-> rho2, core-next) // instantiate
 

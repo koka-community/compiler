@@ -183,6 +183,7 @@ fun chk-top-level-expr(borrows: list<param-info>, ex: expr): _ ()
         emit-out(opars.foldl(out, fn(o, nm) bind-name(nm, NotReusable, o)))
     TypeLam(_, body) -> chk-top-level-expr(borrows, body)
     TypeApp(body, _) -> chk-top-level-expr(borrows, body)
+    App(TypeApp(Var(openName), _), [body]) | openName.get-name == nameEffectOpen -> chk-top-level-expr(borrows, body)
     _ -> chk-expr(ex)
 
 fun chk-expr(ex: expr): _ ()

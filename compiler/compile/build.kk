@@ -1899,7 +1899,8 @@ pub fun compile-module(fl: flags, srcPath: path, outBase: path, isEntry: bool, m
       if cancelled() then return (Nothing, Nothing)
       phase-verbose(2, "optimize", progX.name.show-plain)
       uniq-trace("before-optimize")
-      val (coreOpt, inlineDefs) = core-optimize(fl, ntFull, type/assumption/union(fullDefsGamma, ownCoreGamma), inls, core1)
+      val optGamma = type/assumption/union(fullDefsGamma, ownCoreGamma)
+      val (coreOpt, inlineDefs, optUniq) = core-optimize(fl, ntFull, optGamma, inls, core1)
       uniq-trace("after-optimize")
       phase-verbose(3, "optimize done", progX.name.show-plain)
       val topt1 = tlog("  optimize", topt0)
@@ -1985,7 +1986,9 @@ pub fun compile-module(fl: flags, srcPath: path, outBase: path, isEntry: bool, m
       val directCores = Cons(coreForGen, coreForGen.imports.filter-map(fn(i) mods.lookup(i.importName).map(fn(m) m.bmod/core)))
       val clibs = nub-decls((directCores ++ ordered.map(fn((_, m)) m.bmod/core)).flatmap(fn(c) clibs-of-core(c, fl.build-type)))
       val csyslibs = ordered.flatmap(fn((_, m)) csyslibs-of-core(m.bmod/core, fl.build-type))
-      code-gen(fl, ntFull, modDefs.borrowed, mbMain, outBase, importsMap, inlineDefs, progX.name, coreForGen,
+      // the interface is written from the optimized Core; the backend compiles its lowered form
+      val coreLowered = core-lower-unsafe(fl, optGamma, optUniq, coreForGen)
+      code-gen(fl, ntFull, modDefs.borrowed, mbMain, outBase, importsMap, inlineDefs, progX.name, coreForGen, coreLowered,
                cImports, c-unit-eimports(mods, coreForGen, fl.build-type), clibs, csyslibs, on-exe)
       val _tcg = tlog("  codegen", tcg0)
       // record the generated C file (same path code-gen writes, see cBase

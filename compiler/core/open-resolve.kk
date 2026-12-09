@@ -88,8 +88,8 @@ fun resolve-open(eopen: expr, effFrom: ktype, effTo: ktype, tpFrom: ktype, tpTo:
       elif !effFrom.is-effect-fixed then
         failure/fail("core/open-resolve resolve-open: todo: masking handled effect " ++ effFrom.pretty.show)
       elif tlFrom.match-type(tlTo) && lsFrom.length == lsTo.length && lsFrom.zip(lsTo).all(fn((t1, t2)) t1.match-type(t2)) then
-        // same handled effects, just use expr
-        expr
+        // same handled effects: an identity at run time, kept as a cast since the types differ
+        App(eopen, [expr])
       else
         // not equal in handled effects, insert open
         // `gammaLookupQ`, an EXACT lookup that also finds hidden
@@ -109,7 +109,7 @@ fun resolve-open(eopen: expr, effFrom: ktype, effTo: ktype, tpFrom: ktype, tpTo:
         fun wrapper-thunk(openExpr: expr, evExprs: list<expr>)
           expr-app(Lam(params, effTo, 
             App(TypeApp(openExpr, [tres, effFrom, effTo]), 
-              evExprs ++ [Lam([], effTo, App(exprVar, params.map(Var(_, InfoNone))))])))
+              evExprs ++ [Lam([], effFrom, App(exprVar, params.map(Var(_, InfoNone))))])))
         fun wrapper(openExpr: expr, evExprs: list<expr>)
           expr-app(Lam(params, effTo, 
             App(TypeApp(openExpr, targs.map(snd) ++ [tres, effFrom, effTo]), 
@@ -127,9 +127,10 @@ fun resolve-open(eopen: expr, effFrom: ktype, effTo: ktype, tpFrom: ktype, tpTo:
           Nil -> // no handled effect, use cast
             // a cast only when the tails match too: opening `total` into `<ndet|e>` needs
             // an open-none, since `e` may be instantiated with handled effects at runtime
-            if lsTo.is-nil && tails-match then expr
+            if lsTo.is-nil && tails-match then App(eopen, [expr])
             else
-                if expr.is-handler-free then expr
+                // proven to need no evidence: keep it as a cast
+                if expr.is-handler-free then App(eopen, [expr])
                 elif n <= 4 then wrapper(resolve(n.name-open-none), []) // fails in perf1c with exceeded stack size if --optmaxdup < 500 (since it prevents a tailcall)
                 else
                   // expr -- fails in nim as it's evidence is not cleared
