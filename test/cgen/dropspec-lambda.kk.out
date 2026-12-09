@@ -1,0 +1,5 @@
+42
+Let(7,Ret,8)
+Let(7,Ret,Let(0,1,2))
+Let(3,42,2)
+Let(7,Ret,Let(3,Cast(9),2))

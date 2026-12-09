@@ -216,6 +216,10 @@ fun parc-lam(expr: expr, pars-set: tnameset, body: expr): parc-effs (list<maybe<
   val caps = expr.free-locals
   fun action(): parc-effs expr
     with with-owned(tnames/empty)
+    // The shapes of the enclosing matches name children that the lambda does not capture:
+    // a drop of a captured value specialized to them would add free variables after `caps`
+    // were taken, which closure conversion then captures without a dup (a double free).
+    with with-shapes(map/empty())
     // a deferred dup may only be claimed by the nested match itself
     with with-pending(tnames/empty)
     owned-in-scope(caps.union(pars-set), fn() body.parc-expr)
@@ -871,6 +875,13 @@ fun extend-owned(o: tnameset, f: () -> parc-effs a): parc-effs a
 fun extend-shapes(extend: shape-map, f: () -> parc-effs a): parc-effs a
   val saved = get-shapes()
   set-shapes(extend.union-with(saved, merge-shape-info))   // note: left-biased, prefer extend
+  val r = f()
+  set-shapes(saved)
+  r
+
+fun with-shapes(shapes: shape-map, f: () -> parc-effs a): parc-effs a
+  val saved = get-shapes()
+  set-shapes(shapes)
   val r = f()
   set-shapes(saved)
   r
