@@ -519,8 +519,10 @@ fun check-file-ex(fl: flags, fnames: list<string>, isEntry: bool,
   // defined` because the map held only SOURCE modules -- the same root cause as
   // the 152 kind errors. The orchestrator resolves interface-only modules into
   // its map too, so the precondition that was missing then holds.
-  // seed with the session's already-resolved modules as well as this run's
-  val seeded = sess.mods.list.foldl(graph-mods) fn(acc, (k, v)) if acc.contains-key(k) then acc else acc.set(k, v)
+  // Seed with the session's still-valid modules as well as this run's.
+  // Never the whole session: a stale module whose recompile FAILED is absent from `graph-mods`, and its old copy would let its dependents check against an interface its source no longer has.
+  // Left out, the walk compiles it again and reports its errors.
+  val seeded = preloaded0.list.foldl(graph-mods) fn(acc, (k, v)) if acc.contains-key(k) then acc else acc.set(k, v)
   // Each root: canonicalize its own direct imports (upstream `resolveDep`-style,
   // see `canonicalize-deps` in build.kk), resolve them, then compile the root
   // itself as an ENTRY so it gets its own `main` and its own executable.
