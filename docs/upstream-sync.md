@@ -2,6 +2,7 @@
 
 The port is synced with `koka-lang/koka` `dev` through **`0700777dc`** (2026-11-14, #971).
 Update that line and the table below whenever upstream changes are brought in.
+Of the later `src/` changes, the November 24 compiler merges (#944, #977, #980–#989) and #993 are ported too (the rows above the sync point); #947, #992, #1000's compiler half, b93236b97, 772d7dbb0 and #1009 are not yet.
 CI's reference compiler (`KOKA_REF` in `.github/workflows/stage2.yml`) is `port-reference` 6c6aa5f25 on TimWhiting/koka: the same upstream commit plus the fixes in `docs/upstream-pr-burndown.md`.
 
 Per-file `// Updated as of ...: Commit <hash>` headers and `./check-upstream-sync.sh` (see `TODO_porting.md`) are older and finer-grained; this file is the sync point of the port as a whole.
@@ -20,6 +21,16 @@ A change to `src/` has to be ported by reading it.
 
 | upstream | change | port |
 | --- | --- | --- |
+| 1858a9a42 #993 | CoreVar: flat type applications when substituting | 7a84f48e7 (also fixes the argument order of `make-type-app` and `add-apps`) |
+| 499399588 #977 | recursive groups generalized jointly | 4067ef3dc, with port-reference's follow-ups 8f928a897, 8b13bc7db, 270d22697, 6ddd36655 |
+| 7a498fca0 #984 | data-layout queries shared by CheckFBIP and Parc | be2a1535f |
+| c32f4f947 #944 | ctail accumulator type | 490ce7940 |
+| 1d91af214 #986 | core check labels | 21225fb13 |
+| d847336cf #983 | known-match scrutinee names | b0b29d0bb |
+| 5d66e6fd0 #985, c2a065cb7 #987, c9a6f5683 #988, 4a773992c #989 | Core keeps a non-identity `.open`; the backends erase it | 0ea09d4e3 |
+| e3ab3c2a9 #980 | lifted FIP annotations | 6b11fa7e7 |
+| 34bdb56e4 #981 | force through an effect `.open` | e7dc6ad8d |
+| 20aa8bac8 #982 | monadic continuation effects (with d7f8027f0) | aa9829abb |
 | 0700777dc #971 | LSP: diagnostics follow the editor buffer and the document version | b548344 (and drops `diagnosticProvider`, which upstream does not advertise) |
 | 7e9c1e593 #962 | literate snippet includes; HTML popups | cb90ab1 (also adds the literate support the port lacked), 55f7f2e (book.js, playground embed) |
 | bd457c10e #963 | entry module next to the module it calls (`foo_at_main`) | 8a305b9 |
