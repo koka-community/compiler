@@ -404,12 +404,8 @@ fun match-on-con-ok(name: t-name, args: list<expr>, branches: list<branch>): _ b
 fun bottom-up-case(ex: expr, scruts: list<expr>, bs: list<branch>): simp-eff expr
   // extract a common continuation from all branches
   match find-common-cont(bs)
-    Just((common, cbs)) -> App(common, [bottom-up(Case(scruts, cbs))]) // bottom-up for potential case-of-known
-    Nothing ->
-      // case of known constructors
-      match kmatch-branches(scruts, bs)
-        Just(b) -> b
-        Nothing -> ex
+    Just((common, cbs)) -> App(common, [bottom-up(Case(scruts, cbs))])
+    Nothing -> ex
 
 fun find-common-cont(bs: list<branch>): _ maybe<(expr, list<branch>)>
   match bs
@@ -457,25 +453,35 @@ fun kmatch-all(ms: list<kmatch<a>>): kmatch<list<a>>
     Cons(KNoMatch, _) -> KNoMatch
     Cons(KUnknown, rest) -> if rest.any(is-knoMatch) then KNoMatch else KUnknown
 
-fun kmatch-branches(scruts: list<expr>, branches: list<branch>): _ maybe<expr>
+// The generic case of a known constructor.
+// The scrutinee bindings get unique names: two known matches in sibling scopes would otherwise declare the same variable in one C function.
+fun known-case(ex: expr): simp-eff expr
+  match ex
+    Case(scruts, branches) ->
+      match kmatch-branches(scruts, branches)
+        Just(mk) -> mk(scruts.map(fn(_) "scrut".unique-name)).expr/uniquefy
+        Nothing -> ex
+    _ -> ex
+
+fun kmatch-branches(scruts: list<expr>, branches: list<branch>): _ maybe<(list<name>) -> pure expr>
   match kmatch-first(branches.map(fn(b) kmatch-branch(scruts, b)))
-    KMatch(e) -> Just(e.expr/uniquefy)
+    KMatch(mk) -> Just(mk)
     _ -> Nothing
 
-fun kmatch-branch(scruts: list<expr>, Branch(pats, guards): branch): _ kmatch<expr>
+fun kmatch-branch(scruts: list<expr>, Branch(pats, guards): branch): _ kmatch<(list<name>) -> pure expr>
   fun match-guard(g: guard): kmatch<expr>
     if g.test.is-true then KMatch(g.body)
     elif g.test.is-false then KNoMatch
     else KUnknown
   match kmatch-patterns(scruts, pats)
     KMatch(bindings) ->
-      kmatch-first(guards.map(match-guard)).map(fn(e) Let(bindings.map(DefNonRec), e))
+      kmatch-first(guards.map(match-guard)).map(fn(e) fn(names) Let(bindings(names).map(DefNonRec), e))
     KUnknown -> KUnknown
     KNoMatch -> KNoMatch
 
-fun kmatch-patterns(scruts: list<expr>, pats: list<pattern>): _ kmatch<list<def>>
+fun kmatch-patterns(scruts: list<expr>, pats: list<pattern>): _ kmatch<(list<name>) -> pure list<def>>
   kmatch-all(scruts.zipwith(pats, kmatch-pattern)).map fn(ds)
-    ds.map(fn((defs, newscrut)) defs ++ [make-def("scrut".new-hidden-name, newscrut)]).concat
+    fn(names) names.zipwith(ds, fn(name, (defs, newscrut)) defs ++ [make-def(name, newscrut)]).concat
 
 fun kmatch-pattern(scrut: expr, pat: pattern): _ kmatch<(list<def>, expr)>
   match (scrut, pat)
@@ -576,7 +582,7 @@ pub fun expr/simplify(e: expr): simp-eff expr
     ELit -> td
     Let(dgs, body) -> Let(dgs.map(dg/simplify), body.expr/simplify)
     Case(exprs, branches) -> Case(exprs.map(expr/simplify), branches.map(branch/simplify))
-  bottom-up(se)
+  bottom-up(se).known-case
 
 pub fun branch/simplify(Branch(patterns, guards): branch): simp-eff branch
   Branch(patterns, guards.map(fn(Guard(test, body)) Guard(test.expr/simplify, body.expr/simplify)))
