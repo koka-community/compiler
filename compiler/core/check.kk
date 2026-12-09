@@ -55,14 +55,25 @@ effect check-abort
 alias check-eff = <liberal-eff,allow-partial-apps,current-check-def,check-abort,
                    colors,comp-flags,unique,div,exn>
 
-pub fun check-core(liberal-effects: bool, allow-partials: bool, gamma0: gamma): _ ()
-  with handler
-    final ctl check-fail(d) msg/add-warning(warning-message-kind(d, range/null, ErrStatic))
+// Check the current core definitions; `title` names the module and stage in the warnings.
+pub fun check-core(title: string, liberal-effects: bool, allow-partials: bool, gamma0: gamma): _ ()
   with val liberal-eff = liberal-effects
   with val allow-partial-apps = allow-partials
   with val current-check-def = []
-  check-defgroups(gamma0, get-core-defs())
-  ()
+  check-top-defgroups(title, gamma0, get-core-defs())
+
+// Each top-level definition is checked separately, and each failing one is reported as its own warning.
+fun check-top-defgroups(title: string, g: gamma, dgs: def-groups): _ ()
+  match dgs
+    Nil -> ()
+    Cons(dg, rest) ->
+      val g2 = g.defgroup-gamma(dg)
+      dg.defgroup-defs.foreach fn(d)
+        with handler
+          final ctl check-fail(doc)
+            msg/add-warning(warning-message-kind(("[core check: " ++ title ++ "]").text |-| doc, range/null, ErrStatic))
+        check-def(g2, d)
+      check-top-defgroups(title, g2, rest)
 
 //----------------------------------------------------------------------
 // Definition groups

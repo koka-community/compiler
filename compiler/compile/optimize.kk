@@ -72,9 +72,8 @@ pub fun core-optimize(fl: flags, nt: newtypes, gamma0: gamma, inls: inlines, cor
     if fl.simplify >= 0 then simplifyX(fl.simplifyMaxDup)
   fun simplifyNoDup()
     simplifyX(0)
-  // (the title is upstream's own unused parameter, kept for the call sites)
-  fun checkCoreDefs(_title: string)
-    if fl.coreCheck then check-core(False, False, gamma0)
+  fun checkCoreDefs(title: string)
+    if fl.coreCheck then check-core(progName.show ++ ": " ++ title, False, False, gamma0)
 
   // unroll recursive definitions (before inline so generated wrappers can be inlined)
   opt-uniq("start")
