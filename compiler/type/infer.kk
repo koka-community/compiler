@@ -1179,7 +1179,7 @@ fun infer-case(prop: maybe<(ktype, range)>, expect: expect, expr: syntax/syntax/
       val (force, force-tp, force-info) = resolve-fun-name(forceName, CtxFunArgs(False, 1, [], Nothing), rng, expr.range)
       val cforce = force-info.core-expr(force)
       match ccore0
-        core/core/App(Var(fname), [_]) | force == fname.get-name -> ccore0 // don't duplicate as force(force(expr)) -- this can happen in kind/infer where force is explicitly inserted sometimes
+        core/core/App(f, [_]) | is-force(force, f) -> ccore0 // don't duplicate as force(force(expr)) -- this can happen in kind/infer where force is explicitly inserted sometimes
         _ -> 
           val (ftp, _, coref) = infer-effect/instantiate(force-tp, rng) 
           match ftp.split-fun-type
@@ -1408,5 +1408,9 @@ pub fun infer-types(tpl: target-platform, uniq0: int, imports: import-map, gamma
   // infer-def) so no final pass over cgroups is needed
   infer-def-groups(True, arrange(dgroups))
 
-
-
+// Is this expression the function `force`, possibly wrapped in an effect `.open`?
+fun is-force(force: name, e: core/core/expr): bool
+  match e
+    core/core/App(TypeApp(Var(open)), [body]) | open.get-name == nameEffectOpen -> is-force(force, body)
+    Var(fname) -> fname.get-name == force
+    _ -> False
