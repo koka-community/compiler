@@ -65,6 +65,7 @@ import compiler/compile/build-context
 import compiler/compile/vfs
 import compiler/interpreter/interpret
 import compiler/lsp/server
+import compiler/mcp/server
 
 
 // upstream `showVersion`/`showHelp` (Options.hs)
@@ -162,4 +163,5 @@ pub fun main()
         // files given on the command line first
         ModeInteractive(files) -> interpret(fl(evaluate = True), files)
         // upstream Main/langserver: JSON-RPC over stdio
-        ModeLanguageServer(_files) -> server/run(fl)
+        ModeLanguageServer(_files) -> lsp/server/run(fl)
+        ModeMcp -> mcp/server/run(fl)

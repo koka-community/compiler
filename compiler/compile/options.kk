@@ -67,6 +67,7 @@ pub type mode
   ModeCompiler(files: list<string>)
   ModeInteractive(files: list<string>)
   ModeLanguageServer(files: list<string>)
+  ModeMcp
 
 // upstream `Flags` (Options.hs:143), defaults matching `flagsNull` (Options.hs:294)
 // not a `value struct`: `baseFlags: maybe<flags>` makes it self-referential
@@ -218,6 +219,7 @@ pub struct flags
   wantVersion: bool = False
   wantInteractive: bool = False
   wantLanguageServer: bool = False
+  wantMcp: bool = False
 
   // port-specific bridge field: upstream finds kklib's headers under
   // `localShareDir`; here they are this repository's own `kklib/include`.
@@ -497,6 +499,7 @@ pub val koka-flags-visible: list<flag<flags>> = [
   Flag("", ["version"], Bool(fn(fl, b) fl(wantVersion = b)), "show the compiler version"),
   Flag("p", ["prompt"], Bool(fn(fl, b) fl(wantInteractive = b)), "interactive mode"),
   Flag("", ["language-server"], Bool(fn(fl, b) fl(wantLanguageServer = b)), "language server mode"),
+  Flag("", ["mcp"], Bool(fn(fl, b) fl(wantMcp = b)), "Model Context Protocol server over stdio"),
   bflag("e", ["execute"], fn(fl, b) fl(evaluate = b), "compile and execute"),
   bflag("c", ["compile"], fn(fl, b) fl(evaluate = !b), "only compile, do not execute (default)"),
 ] ++ num-option(16, "j", ["jobs"], fn(fl, i) fl(maxConcurrency = max(i, 1)), "maximum concurrency (16)") ++ [
@@ -633,6 +636,7 @@ pub fun parse-options(fl0: flags, args: list<string>): either<string, (flags, mo
       elif fl.wantVersion then ModeVersion
       elif fl.wantInteractive then ModeInteractive(files)
       elif fl.wantLanguageServer then ModeLanguageServer(files)
+      elif fl.wantMcp then ModeMcp
       elif files.is-nil then ModeInteractive(files)
       else ModeCompiler(files)
     Right((fl, mode))
@@ -909,6 +913,7 @@ pub fun process-initial-options(flags0: flags, opts: list<string>): <io,comp-fla
       val fl3 = match mode
         ModeInteractive(_) -> fl2(evaluate = True)
         ModeLanguageServer(_) -> fl2(genRangeMap = True)
+        ModeMcp -> fl2(genRangeMap = True)
         _ -> fl2
 
       val buildDir = if fl3.buildDir != "" then fl3.buildDir else ".koka"
